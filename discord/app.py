@@ -62,10 +62,11 @@ async def list(ctx):
 @bot.event
 async def on_ready():
     print(f"We have logged in as {bot.user}")
-    mastodon_post_loop.start()
+    if not mastodon_snooper_loop.is_running():
+        mastodon_snooper_loop.start()
 
 @tasks.loop(seconds=10)
-async def mastodon_post_loop():
+async def mastodon_snooper_loop():
     # Periodically check for any mastodon posts that need to be posted to discord
 
     # RabbitMQ setup

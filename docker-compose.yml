@@ -14,12 +14,12 @@ services:
       RABBITMQ_DEFAULT_USER: guest
       RABBITMQ_DEFAULT_PASS: guest
       RABBITMQ_DEFAULT_VHOST: /
-      LOG_LEVEL: WARN
     restart: always
   mastodon:
     environment:
       MASTODON_BASE_URL: "${MASTODON_BASE_URL}"
       MASTODON_ACCESS_TOKEN: "${MASTODON_ACCESS_TOKEN}"
+      LOG_LEVEL: INFO
     build: ./mastodon
     command: python -u ./app.py
     depends_on:
@@ -30,8 +30,21 @@ services:
     environment:
       DISCORD_TOKEN: "$DISCORD_TOKEN"
       DISCORD_SNOOPER_CHANNEL_NAME: "$DISCORD_SNOOPER_CHANNEL_NAME"
-      LOG_LEVEL: INFO
+      LOG_LEVEL: WARN
     build: ./discord
+    command: python -u ./app.py
+    depends_on:
+      - mongo
+      - rabbit
+    restart: always
+  report_tracker:
+    environment:
+      DISCORD_MODERATION_CHANNEL_NAME: "$DISCORD_MODERATION_CHANNEL_NAME"
+      DISCORD_TOKEN: "$DISCORD_TOKEN"
+      MASTODON_BASE_URL: "${MASTODON_BASE_URL}"
+      MASTODON_REPORT_TRACKER_TOKEN: "${MASTODON_REPORT_TRACKER_TOKEN}"
+      LOG_LEVEL: INFO
+    build: ./report_tracker
     command: python -u ./app.py
     depends_on:
       - mongo

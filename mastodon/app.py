@@ -44,6 +44,7 @@ class Listener(StreamListener):
         try:
             tracked_masto_users = mongo_trans.find({'purpose': 'user_tracking'})
             tracked_masto_users = [user['username'] for user in tracked_masto_users]
+            logging.debug(tracked_masto_users)
         except Exception as e:
             logging.error(e)
 
@@ -62,6 +63,7 @@ class Listener(StreamListener):
         payload['username'] = status['account']['username']
         payload['message'] = status['content']
         payload['url'] = status['url']
+        logging.debug(payload)
         try:
             # Send the mastodon post to RabbitMQ to be picked up and posted to Discord
 #            channel.basic_publish(exchange='', routing_key='masto_posts_to_snoop', body=f'user:{user} message:{message}')
