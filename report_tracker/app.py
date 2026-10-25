@@ -1,8 +1,9 @@
 import asyncio
 import logging
 import os
+import re
 
-from mastodon import Mastodon
+from mastodon import Mastodon, MastodonNotFoundError
 from pymongo import MongoClient
 import discord
 from discord.ext import commands, tasks
@@ -77,16 +78,33 @@ def describe_changes(old, new):
         changes.append("Rules removed: " + "; ".join(removed))
     return changes
 
-async def new_report(channel, report):
-    message = await channel.send(f"Report received from *{report['account']['username']}* against *{report['target_account']['username']}*.\nComment: {report['comment']}")
+async def find_existing_messages(channel, report_ids):
+    # Reports posted by an older version of the bot were never stored in mongo,
+    # but their discord messages end with a link like https://<instance>/admin/reports/<id>
+    found = {}
+    async for message in channel.history(limit=500):
+        for match in re.finditer(r'/admin/reports/(\d+)', message.content):
+            report_id = int(match.group(1))
+            if report_id in report_ids and report_id not in found:
+                found[report_id] = message
+    return found
+
+async def new_report(channel, report, existing_message=None):
+    state = snapshot(report)
+    if existing_message:
+        # Start from an open, unassigned baseline so the current state gets posted in the thread
+        message = existing_message
+        state.update({'assigned': None, 'action_taken': False, 'action_taken_by': None})
+    else:
+        message = await channel.send(f"Report received from *{report['account']['username']}* against *{report['target_account']['username']}*.\nComment: {report['comment']}")
     mongo_trans.insert_one({
         'report_id': report['id'],
         'reporter': report['account']['username'],
         'reportee': report['target_account']['username'],
         'report_comment': report['comment'],
-        'action_taken': report['action_taken'],
+        'action_taken': state['action_taken'],
         'discord_message_id': message.id,
-        'state': snapshot(report),
+        'state': state,
     })
 
 async def report_updated(channel, tracked_report, report):
@@ -113,12 +131,20 @@ async def mastodon_report_updates_loop(channel):
         # Blocking HTTP calls, keep them off the event loop
         reports = {r['id']: r for r in await asyncio.to_thread(m.admin_reports)}
         # Resolved reports drop out of the list above, so look at any open ones we are tracking individually.
-        for tracked in mongo_trans.find({'action_taken': False, 'report_id': {'$nin': list(reports)}}):
-            reports[tracked['report_id']] = await asyncio.to_thread(m.admin_report, tracked['report_id'])
+        for tracked in mongo_trans.find({'action_taken': False, 'missing': {'$ne': True}, 'report_id': {'$nin': list(reports)}}):
+            try:
+                reports[tracked['report_id']] = await asyncio.to_thread(m.admin_report, tracked['report_id'])
+            except MastodonNotFoundError:
+                # The report no longer exists on the instance, stop tracking it
+                logging.warning(f"Report {tracked['report_id']} not found on mastodon, no longer tracking")
+                mongo_trans.update_one({'report_id': tracked['report_id']}, {'$set': {'missing': True}})
+        tracked_reports = {t['report_id']: t for t in mongo_trans.find({'report_id': {'$in': list(reports)}})}
+        untracked = {r for r in reports if r not in tracked_reports}
+        existing_messages = await find_existing_messages(channel, untracked) if untracked else {}
         for report in reports.values():
-            tracked_report = mongo_trans.find_one({'report_id': report['id']})
+            tracked_report = tracked_reports.get(report['id'])
             if tracked_report is None:
-                await new_report(channel, report)
+                await new_report(channel, report, existing_messages.get(report['id']))
             elif tracked_report.get('state') != snapshot(report):
                 await report_updated(channel, tracked_report, report)
     except Exception:

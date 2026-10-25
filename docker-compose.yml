@@ -1,6 +1,12 @@
 services:
   mongo:
     image: mongo:7.0.5
+    command: ["mongod", "--quiet"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     volumes:
       - type: bind
         source: ./data/mongo
