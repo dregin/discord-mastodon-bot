@@ -40,6 +40,43 @@ async def on_ready():
         return
     mastodon_report_updates_loop.start(channel)
 
+def snapshot(report):
+    # The parts of a report that moderators can change. The API only exposes current state, not history.
+    assigned = report.get('assigned_account')
+    resolver = report.get('action_taken_by_account')
+    return {
+        'assigned': assigned['username'] if assigned else None,
+        'action_taken': report['action_taken'],
+        'action_taken_by': resolver['username'] if resolver else None,
+        'category': report['category'],
+        'rules': sorted(rule['text'] for rule in report.get('rules', [])),
+    }
+
+def describe_changes(old, new):
+    changes = []
+    if old['assigned'] != new['assigned']:
+        if new['assigned']:
+            changes.append(f"Assigned to *{new['assigned']}*.")
+        else:
+            changes.append(f"Unassigned from *{old['assigned']}*.")
+    if old['action_taken'] != new['action_taken']:
+        if new['action_taken']:
+            by = f" by *{new['action_taken_by']}*" if new['action_taken_by'] else ""
+            changes.append(f"Resolved{by}.")
+        else:
+            changes.append("Reopened.")
+    elif new['action_taken'] and old['action_taken_by'] != new['action_taken_by']:
+        changes.append(f"Resolved by *{new['action_taken_by']}* (was *{old['action_taken_by']}*).")
+    if old['category'] != new['category']:
+        changes.append(f"Category changed from *{old['category']}* to *{new['category']}*.")
+    added = [r for r in new['rules'] if r not in old['rules']]
+    removed = [r for r in old['rules'] if r not in new['rules']]
+    if added:
+        changes.append("Rules added: " + "; ".join(added))
+    if removed:
+        changes.append("Rules removed: " + "; ".join(removed))
+    return changes
+
 async def new_report(channel, report):
     message = await channel.send(f"Report received from *{report['account']['username']}* against *{report['target_account']['username']}*.\nComment: {report['comment']}")
     mongo_trans.insert_one({
@@ -49,30 +86,40 @@ async def new_report(channel, report):
         'report_comment': report['comment'],
         'action_taken': report['action_taken'],
         'discord_message_id': message.id,
+        'state': snapshot(report),
     })
 
 async def report_updated(channel, tracked_report, report):
-    original_message = await channel.fetch_message(tracked_report['discord_message_id'])
-    thread = original_message.thread
-    if thread is None:
-        # Thread names are limited to 100 characters
-        thread = await original_message.create_thread(name=original_message.content[:100])
-    await thread.send("there was an update")
+    new_state = snapshot(report)
+    old_state = tracked_report.get('state')
+    # Reports stored before state tracking existed just get a baseline
+    changes = describe_changes(old_state, new_state) if old_state else []
+    if changes:
+        original_message = await channel.fetch_message(tracked_report['discord_message_id'])
+        thread = original_message.thread
+        if thread is None:
+            # Thread names are limited to 100 characters
+            thread = await original_message.create_thread(name=original_message.content[:100])
+        for change in changes:
+            await thread.send(change)
     mongo_trans.update_one({'report_id': tracked_report['report_id']},
-                           {'$set': {'action_taken': report['action_taken']}})
+                           {'$set': {'state': new_state, 'action_taken': new_state['action_taken']}})
 
 @tasks.loop(seconds=10)
 async def mastodon_report_updates_loop(channel):
     # Compare the reports from mastodon with those stored in mongo.
-    # New reports are posted to discord; changed ones get a message in the report's thread.
+    # New reports are posted to discord; changes are posted in the report's thread.
     try:
-        # Blocking HTTP call, keep it off the event loop
-        reports = await asyncio.to_thread(m.admin_reports)
-        for report in reports:
+        # Blocking HTTP calls, keep them off the event loop
+        reports = {r['id']: r for r in await asyncio.to_thread(m.admin_reports)}
+        # Resolved reports drop out of the list above, so look at any open ones we are tracking individually.
+        for tracked in mongo_trans.find({'action_taken': False, 'report_id': {'$nin': list(reports)}}):
+            reports[tracked['report_id']] = await asyncio.to_thread(m.admin_report, tracked['report_id'])
+        for report in reports.values():
             tracked_report = mongo_trans.find_one({'report_id': report['id']})
             if tracked_report is None:
                 await new_report(channel, report)
-            elif tracked_report['action_taken'] != report['action_taken']:
+            elif tracked_report.get('state') != snapshot(report):
                 await report_updated(channel, tracked_report, report)
     except Exception:
         # An unhandled exception would stop the loop for good
