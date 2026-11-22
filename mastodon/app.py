@@ -2,8 +2,9 @@ import json
 import logging
 import os
 import pika
+import time
 
-from mastodon import Mastodon, StreamListener
+from mastodon import Mastodon, MastodonNetworkError, StreamListener
 from pymongo import MongoClient
 
 # Load the ENV vars from .env
@@ -55,21 +56,30 @@ class Listener(StreamListener):
         if user not in tracked_masto_users:
             return
 
-        # RabbitMQ Setup
-        connection = pika.BlockingConnection(rmq_params)
-        channel = connection.channel()
-        channel.queue_declare(queue='masto_posts_to_snoop')
         payload = {}
         payload['username'] = status['account']['username']
         payload['message'] = status['content']
         payload['url'] = status['url']
         logging.debug(payload)
+        # An exception here would end the stream, so log it and carry on
         try:
             # Send the mastodon post to RabbitMQ to be picked up and posted to Discord
-#            channel.basic_publish(exchange='', routing_key='masto_posts_to_snoop', body=f'user:{user} message:{message}')
-            channel.basic_publish(exchange='', routing_key='masto_posts_to_snoop', body=f'{json.dumps(payload)}')
+            connection = pika.BlockingConnection(rmq_params)
+            try:
+                channel = connection.channel()
+                channel.queue_declare(queue='masto_posts_to_snoop')
+                channel.basic_publish(exchange='', routing_key='masto_posts_to_snoop', body=f'{json.dumps(payload)}')
+            finally:
+                connection.close()
         except Exception as e:
             logging.error(e)
-        connection.close
 
-m.stream_public(Listener(), local=True)
+# The streaming connection gets closed by the server every few minutes, so reconnect when it does
+while True:
+    try:
+        m.stream_public(Listener(), local=True)
+    except MastodonNetworkError as e:
+        logging.warning(f"Stream closed, reconnecting: {e}")
+    except Exception:
+        logging.exception("Stream failed, reconnecting")
+    time.sleep(2)

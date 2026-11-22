@@ -65,37 +65,51 @@ async def on_ready():
     if not mastodon_snooper_loop.is_running():
         mastodon_snooper_loop.start()
 
+# The discord gateway can get stuck after a failed reconnect. If we stay disconnected, exit so docker restarts us.
+MAX_NOT_READY_TICKS = 12
+not_ready_ticks = 0
+
 @tasks.loop(seconds=10)
 async def mastodon_snooper_loop():
     # Periodically check for any mastodon posts that need to be posted to discord
+    global not_ready_ticks
+    if bot.is_ready():
+        not_ready_ticks = 0
+    else:
+        not_ready_ticks += 1
+        if not_ready_ticks >= MAX_NOT_READY_TICKS:
+            logging.error("Disconnected from discord for too long, exiting")
+            os._exit(1)
+        return
+
+    discord_channel = discord.utils.get(bot.get_all_channels(), name=snooper_channel_name)
+    if discord_channel is None:
+        logging.error(f"Could not find channel {snooper_channel_name}")
+        return
 
     # RabbitMQ setup
     try:
         connection = pika.BlockingConnection(rmq_params)
-        rmq_channel = connection.channel()
-        rmq_channel.queue_declare(queue='masto_posts_to_snoop')
     except pika.exceptions.AMQPConnectionError:
         return
 
-    logging.debug("Checking RMQ for messages")
     try:
+        rmq_channel = connection.channel()
+        rmq_channel.queue_declare(queue='masto_posts_to_snoop')
+        logging.debug("Checking RMQ for messages")
         method_frame, header_frame, body = rmq_channel.basic_get('masto_posts_to_snoop')
         if method_frame:
             logging.debug(body)
             status = json.loads(body)
             logging.info(f"Got a message: {body}")
-            for channel in bot.get_all_channels():
-                if channel.name == snooper_channel_name:
-                    channel_id = channel.id
-                    break
-            discord_channel = bot.get_channel(channel_id)
-            embed = discord.Embed()
-            embed.description = f"<html>{status['message']}</html>"
-#            await discord_channel.send(f"{status['username']} posted the following:", embed=embed)
             await discord_channel.send(status['url'])
             rmq_channel.basic_ack(method_frame.delivery_tag)
     except pika.exceptions.ChannelClosedByBroker:
-        return
-    connection.close()
+        pass
+    except Exception:
+        # An unhandled exception would stop the loop for good
+        logging.exception("Failed to post mastodon message to discord")
+    finally:
+        connection.close()
 
 bot.run(discord_token)
