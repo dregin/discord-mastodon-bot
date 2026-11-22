@@ -94,7 +94,7 @@ async def find_existing_messages(channel, report_ids):
     return found
 
 # Bump when render_message changes so existing messages get rewritten
-MESSAGE_VERSION = 2
+MESSAGE_VERSION = 3
 
 def report_link(report_id):
     return f"{mastodon_base_url.rstrip('/')}/admin/reports/{report_id}"
@@ -109,8 +109,8 @@ def render_message(report_id, reporter, reportee, comment, state):
     else:
         status = "🔴 **Open**"
     return (f"{status}\n"
-            f"Report received from *{reporter}* against *{reportee}*.\n"
-            f"Comment: {comment[:1500]}\n"
+            f"Report #{report_id} ({state['category']}) received from *{reporter}* against *{reportee}*.\n"
+            f"Comment: {comment[:1500] if comment else '(none)'}\n"
             f"Link: {report_link(report_id)}")
 
 async def new_report(channel, report, existing_message=None):
