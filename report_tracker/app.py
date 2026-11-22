@@ -93,6 +93,9 @@ async def find_existing_messages(channel, report_ids):
                 found[report_id] = message
     return found
 
+# Bump when render_message changes so existing messages get rewritten
+MESSAGE_VERSION = 2
+
 def report_link(report_id):
     return f"{mastodon_base_url.rstrip('/')}/admin/reports/{report_id}"
 
@@ -128,8 +131,21 @@ async def new_report(channel, report, existing_message=None):
         'report_comment': report['comment'],
         'action_taken': state['action_taken'],
         'discord_message_id': message.id,
+        'message_version': MESSAGE_VERSION,
         'state': state,
     })
+
+async def refresh_message(channel, tracked_report, state):
+    # Rewrite a message posted in an older format, e.g. to add the link to the report
+    report_id = tracked_report['report_id']
+    try:
+        message = await channel.fetch_message(tracked_report['discord_message_id'])
+        await message.edit(content=render_message(report_id, tracked_report['reporter'], tracked_report['reportee'],
+                                                  tracked_report['report_comment'], state))
+    except (discord.NotFound, discord.Forbidden):
+        # Deleted, in another channel, or posted by an older version of the bot
+        logging.info(f"Can't refresh message for report {report_id}")
+    mongo_trans.update_one({'report_id': report_id}, {'$set': {'message_version': MESSAGE_VERSION}})
 
 async def report_updated(channel, tracked_report, report):
     report_id = tracked_report['report_id']
@@ -161,7 +177,8 @@ async def report_updated(channel, tracked_report, report):
             for change in changes:
                 await thread.send(change)
     mongo_trans.update_one({'report_id': report_id},
-                           {'$set': {'state': new_state, 'action_taken': new_state['action_taken']}})
+                           {'$set': {'state': new_state, 'action_taken': new_state['action_taken'],
+                                     'message_version': MESSAGE_VERSION}})
 
 @tasks.loop(seconds=10)
 async def mastodon_report_updates_loop(channel):
@@ -197,6 +214,8 @@ async def mastodon_report_updates_loop(channel):
                 # Never announce reports that were already resolved before we saw them
                 if not report['action_taken']:
                     await new_report(channel, report, existing_messages.get(report_id))
+            elif tracked_report.get('message_version') != MESSAGE_VERSION:
+                await refresh_message(channel, tracked_report, snapshot(report))
             elif tracked_report.get('state') != snapshot(report):
                 await report_updated(channel, tracked_report, report)
         except Exception:
