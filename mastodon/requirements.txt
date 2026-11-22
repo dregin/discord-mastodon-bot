@@ -1,4 +1,4 @@
-bs4
-Mastodon.py
-pika
-pymongo
+beautifulsoup4==4.15.0
+Mastodon.py==2.3.3
+pika==1.4.4
+pymongo==4.19.0

@@ -98,7 +98,7 @@ async def new_report(channel, report, existing_message=None):
     else:
         message = await channel.send(f"Report received from *{report['account']['username']}* against *{report['target_account']['username']}*.\nComment: {report['comment']}")
     mongo_trans.insert_one({
-        'report_id': report['id'],
+        'report_id': int(report['id']),
         'reporter': report['account']['username'],
         'reportee': report['target_account']['username'],
         'report_comment': report['comment'],
@@ -128,10 +128,13 @@ async def mastodon_report_updates_loop(channel):
     # Compare the reports from mastodon with those stored in mongo.
     # New reports are posted to discord; changes are posted in the report's thread.
     try:
+        # Mastodon.py returns ids as strings, mongo stores them as ints
         # Blocking HTTP calls, keep them off the event loop
-        reports = {r['id']: r for r in await asyncio.to_thread(m.admin_reports)}
+        reports = {int(r['id']): r for r in await asyncio.to_thread(m.admin_reports)}
         # Resolved reports drop out of the list above, so look at any open ones we are tracking individually.
-        for tracked in mongo_trans.find({'action_taken': False, 'missing': {'$ne': True}, 'report_id': {'$nin': list(reports)}}):
+        open_tracked = mongo_trans.find({'action_taken': False, 'missing': {'$ne': True},
+                                         'report_id': {'$type': 'number', '$nin': list(reports)}})
+        for tracked in open_tracked:
             try:
                 reports[tracked['report_id']] = await asyncio.to_thread(m.admin_report, tracked['report_id'])
             except MastodonNotFoundError:
@@ -139,16 +142,24 @@ async def mastodon_report_updates_loop(channel):
                 logging.warning(f"Report {tracked['report_id']} not found on mastodon, no longer tracking")
                 mongo_trans.update_one({'report_id': tracked['report_id']}, {'$set': {'missing': True}})
         tracked_reports = {t['report_id']: t for t in mongo_trans.find({'report_id': {'$in': list(reports)}})}
-        untracked = {r for r in reports if r not in tracked_reports}
+        untracked = {r for r, report in reports.items() if r not in tracked_reports and not report['action_taken']}
         existing_messages = await find_existing_messages(channel, untracked) if untracked else {}
-        for report in reports.values():
-            tracked_report = tracked_reports.get(report['id'])
-            if tracked_report is None:
-                await new_report(channel, report, existing_messages.get(report['id']))
-            elif tracked_report.get('state') != snapshot(report):
-                await report_updated(channel, tracked_report, report)
     except Exception:
         # An unhandled exception would stop the loop for good
-        logging.exception("Failed to process mastodon reports")
+        logging.exception("Failed to fetch mastodon reports")
+        return
+
+    for report_id, report in reports.items():
+        # One failing report must not stop the others from being processed
+        try:
+            tracked_report = tracked_reports.get(report_id)
+            if tracked_report is None:
+                # Never announce reports that were already resolved before we saw them
+                if not report['action_taken']:
+                    await new_report(channel, report, existing_messages.get(report_id))
+            elif tracked_report.get('state') != snapshot(report):
+                await report_updated(channel, tracked_report, report)
+        except Exception:
+            logging.exception(f"Failed to process report {report_id}")
 
 bot.run(discord_token)
