@@ -1,6 +1,6 @@
 # Introduction
 
-A Discord bot for Mastodon instance moderators. It has two features, and tells you when it is in trouble.
+A Discord bot for Mastodon instance moderators. It has three features, and tells you when it is in trouble.
 
 ## Report tracker
 Watches the Mastodon admin reports API and posts each new report to a Discord channel:
@@ -31,6 +31,22 @@ Forwards public posts from watched local Mastodon users to a Discord channel. An
 `!snooper list`. Server administrators and the `admin` and `moderator` roles (change them with
 `SNOOPER_MANAGER_ROLES`) can run `!snooper add <user>` and `!snooper remove <user>`.
 `add` checks the account exists on the instance and uses the name as the instance spells it.
+
+## Domain blocks
+Moderators and admins (the same people who can manage the snooper) can manage the instance's domain block list from Discord:
+
+- `!domain example.com` shows what Mastodon has on the domain: whether it is blocked, how, when and why.
+- `!domain block example.com` blocks it with severity `suspend`. Add `silence` or `noop` to choose another, for
+  example `!domain block example.com silence`. A domain that is already blocked is left alone.
+- `!domain remove example.com` takes it off the list.
+
+Blocking a domain also covers its subdomains, and the bot refuses to block the instance's own domain. Each block records
+who made it from Discord in the private comment, and is written to the bot's log. Suspending is hard to undo: removing the
+block doesn't bring back what it deleted.
+
+This needs its own token, `MASTODON_DOMAIN_TOKEN`, with the scopes `admin:read:domain_blocks` and
+`admin:write:domain_blocks`. Without it the commands say they aren't set up. Add `admin:read:accounts` to also see how
+many accounts the instance knows from a domain.
 
 ## Alerts
 The bots say so in Discord when they are in trouble, in the moderation channel unless `DISCORD_ALERT_CHANNEL_NAME` says

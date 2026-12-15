@@ -6,7 +6,9 @@ import os
 
 from discord.ext import commands, tasks
 
+from mastodon import Mastodon, MastodonError
 from pymongo.collation import Collation
+from urllib.parse import urlsplit
 
 from common import health
 from common.alerts import OutageTracker, crash_loop, format_event, record_start
@@ -15,6 +17,8 @@ from common.discord_util import send_alert
 from common.instance import lookup_local_account
 from common.rabbit import RabbitQueue
 from datetime import UTC, datetime
+from domains import (DEFAULT_SEVERITY, SEVERITIES, block_domain, covers_own_instance, domain_info, normalize_domain,
+                     unblock_domain)
 
 # Load the ENV vars from .env
 discord_token = os.environ['DISCORD_TOKEN']
@@ -69,9 +73,9 @@ async def on_command_error(ctx, error):
     if isinstance(error, commands.CommandNotFound):
         return
     if isinstance(error, commands.CheckFailure):
-        await ctx.send("Only moderators and admins can change the watch list.")
+        await ctx.send("Only moderators and admins can use this command.")
     elif isinstance(error, commands.MissingRequiredArgument):
-        await ctx.send(f"Usage: `{ctx.prefix}snooper {ctx.command.name} <username>`")
+        await ctx.send(f"Usage: `{ctx.prefix}{ctx.command.qualified_name} {ctx.command.signature}`")
     else:
         logging.error(f"Error in command {ctx.command}", exc_info=error)
 
@@ -127,6 +131,74 @@ async def list_users(ctx):
         await ctx.send("Could not read the watch list, check the logs.")
         return
     await ctx.send('\n'.join(usernames) if usernames else "No users being tracked.")
+
+# ---- Domain blocks. These use their own Mastodon token, which is the only one allowed to change blocks.
+
+domain_token = os.environ.get('MASTODON_DOMAIN_TOKEN')
+own_host = urlsplit(mastodon_base_url).hostname
+
+def mastodon_client():
+    return Mastodon(access_token=domain_token, api_base_url=mastodon_base_url, request_timeout=30)
+
+async def run_domain_command(ctx, action, *args):
+    """Runs one of the functions above in a thread, and reports what happened. Mastodon's errors are shown, since
+    they say things like a missing scope or an unknown domain, and the token never appears in them."""
+    if not domain_token:
+        await ctx.send("Domain commands aren't set up: MASTODON_DOMAIN_TOKEN is missing.")
+        return
+    try:
+        message = await asyncio.to_thread(lambda: action(mastodon_client(), *args))
+    except MastodonError as e:
+        logging.exception("Domain command failed")
+        await ctx.send(f"Mastodon refused the request: {e}")
+        return
+    except Exception:
+        logging.exception("Domain command failed")
+        await ctx.send("Could not reach Mastodon, check the logs.")
+        return
+    await ctx.send(message)
+
+@bot.group(invoke_without_command=True)
+@commands.check(is_snooper_manager)
+async def domain(ctx, name=None):
+    if name is None:
+        await ctx.send(f"`{ctx.prefix}domain <domain>` shows what Mastodon knows about it, "
+                       f"`{ctx.prefix}domain block <domain> [{'|'.join(SEVERITIES)}]` blocks it "
+                       f"({DEFAULT_SEVERITY} unless you say otherwise), "
+                       f"`{ctx.prefix}domain remove <domain>` unblocks it.")
+        return
+    name = normalize_domain(name)
+    if name is None:
+        await ctx.send("That doesn't look like a domain name, give it as `example.com`.")
+        return
+    await run_domain_command(ctx, domain_info, name)
+
+@domain.command(name='block')
+@commands.check(is_snooper_manager)
+async def domain_block(ctx, name, severity=DEFAULT_SEVERITY):
+    domain_name = normalize_domain(name)
+    if domain_name is None:
+        await ctx.send("That doesn't look like a domain name, give it as `example.com`.")
+        return
+    severity = severity.lower()
+    if severity not in SEVERITIES:
+        await ctx.send(f"The severity has to be one of: {', '.join(SEVERITIES)}.")
+        return
+    if covers_own_instance(domain_name, own_host):
+        await ctx.send(f"Not blocking {domain_name}, that would block {own_host} itself.")
+        return
+    logging.warning(f"{ctx.author} ({ctx.author.id}) is blocking {domain_name} ({severity})")
+    await run_domain_command(ctx, block_domain, domain_name, severity, str(ctx.author))
+
+@domain.command(name='remove')
+@commands.check(is_snooper_manager)
+async def domain_remove(ctx, name):
+    domain_name = normalize_domain(name)
+    if domain_name is None:
+        await ctx.send("That doesn't look like a domain name, give it as `example.com`.")
+        return
+    logging.warning(f"{ctx.author} ({ctx.author.id}) is unblocking {domain_name}")
+    await run_domain_command(ctx, unblock_domain, domain_name)
 
 async def check_for_crash_loop():
     # docker restarts a crashing bot without telling anyone, so count the starts and say when it keeps happening
