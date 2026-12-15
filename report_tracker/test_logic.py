@@ -1,7 +1,7 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from logic import COMMENT_LIMIT, describe_changes, render_message, report_ids_in, report_link, snapshot
+from logic import COMMENT_LIMIT, describe_changes, render_message, linked_report_id, report_link, snapshot
 
 LINK = "https://example.social/admin/reports/7"
 
@@ -13,7 +13,7 @@ def make_report(**overrides):
         'action_taken_by_account': None,
         'category': 'spam',
         'rules': [],
-        'updated_at': datetime(2026, 1, 1, tzinfo=timezone.utc),
+        'updated_at': datetime(2026, 1, 1, tzinfo=UTC),
     }
     report.update(overrides)
     return report
@@ -33,21 +33,40 @@ class ReportLinkTest(unittest.TestCase):
         self.assertEqual(report_link("https://example.social/", 7), LINK)
 
 
-class ReportIdsInTest(unittest.TestCase):
-    def test_finds_linked_report(self):
-        self.assertEqual(report_ids_in(f"Link: {LINK}"), [7])
+class LinkedReportIdTest(unittest.TestCase):
+    def test_link_on_the_last_line(self):
+        self.assertEqual(linked_report_id(f"Report #7 (spam)\nComment: x\nLink: {LINK}"), 7)
 
-    def test_finds_several(self):
-        text = "see https://a.social/admin/reports/12 and https://a.social/admin/reports/345"
-        self.assertEqual(report_ids_in(text), [12, 345])
+    def test_message_that_is_only_a_link_line(self):
+        self.assertEqual(linked_report_id(f"Link: {LINK}"), 7)
+
+    def test_trailing_whitespace_is_fine(self):
+        self.assertEqual(linked_report_id(f"Link: {LINK}\n"), 7)
+
+    def test_a_link_in_the_comment_is_ignored(self):
+        text = "Comment: see https://a.social/admin/reports/99\nLink: https://a.social/admin/reports/7"
+        self.assertEqual(linked_report_id(text), 7)
+
+    def test_a_fake_link_line_in_the_comment_is_ignored(self):
+        text = "Comment: hi\nLink: https://a.social/admin/reports/99\nmore\nLink: https://a.social/admin/reports/7"
+        self.assertEqual(linked_report_id(text), 7)
+
+    def test_a_fake_link_line_in_the_comment_cannot_take_the_last_line(self):
+        self.assertIsNone(linked_report_id("Comment: hi\nLink: https://a.social/admin/reports/99\nmore"))
+
+    def test_link_with_text_after_it_is_ignored(self):
+        self.assertIsNone(linked_report_id(f"Link: {LINK} and some more"))
+
+    def test_chat_message_mentioning_a_report(self):
+        self.assertIsNone(linked_report_id(f"has anyone looked at {LINK} yet?"))
 
     def test_no_link_or_empty(self):
-        self.assertEqual(report_ids_in("just a chat message"), [])
-        self.assertEqual(report_ids_in(""), [])
-        self.assertEqual(report_ids_in(None), [])
+        self.assertIsNone(linked_report_id("just a chat message"))
+        self.assertIsNone(linked_report_id(""))
+        self.assertIsNone(linked_report_id(None))
 
     def test_other_admin_pages_are_ignored(self):
-        self.assertEqual(report_ids_in("https://a.social/admin/accounts/99"), [])
+        self.assertIsNone(linked_report_id("Link: https://a.social/admin/accounts/99"))
 
 
 class SnapshotTest(unittest.TestCase):

@@ -22,7 +22,7 @@ mastodon_base_url = os.environ['MASTODON_BASE_URL']
 
 intents = discord.Intents.default()
 intents.message_content = True
-bot = commands.Bot(command_prefix='!', intents=intents)
+bot = commands.Bot(command_prefix='!', intents=intents, allowed_mentions=discord.AllowedMentions.none())
 
 watched_users, _ = open_collections()
 queue = RabbitQueue(SNOOPER_QUEUE)
@@ -35,7 +35,8 @@ async def snooper(ctx):
 
 
 # Who may change the watch list: server administrators, and anyone with one of these roles (case-insensitive)
-MANAGER_ROLES = {r.strip().lower() for r in os.environ.get('SNOOPER_MANAGER_ROLES', 'admin,moderator').split(',') if r.strip()}
+MANAGER_ROLES = {role.strip().lower()
+                 for role in os.environ.get('SNOOPER_MANAGER_ROLES', 'admin,moderator').split(',') if role.strip()}
 
 def is_snooper_manager(ctx):
     if ctx.guild is None:
@@ -70,7 +71,8 @@ async def add(ctx, username):
                        "Use the plain username, remote accounts can't be watched.")
         return
     try:
-        await asyncio.to_thread(watched_users.update_one, {'username': account}, {'$set': {'username': account}}, upsert=True)
+        await asyncio.to_thread(watched_users.update_one, {'username': account}, {'$set': {'username': account}},
+                                upsert=True)
     except Exception:
         logging.exception(f"Failed to add {account}")
         await ctx.send(f"Could not add {account}, check the logs.")
@@ -83,7 +85,8 @@ async def remove(ctx, username):
     # Usernames aren't case sensitive on mastodon, so don't make the person get the case right
     ignore_case = Collation(locale='en', strength=2)
     try:
-        result = await asyncio.to_thread(watched_users.delete_one, {'username': username.lstrip('@')}, collation=ignore_case)
+        result = await asyncio.to_thread(watched_users.delete_one, {'username': username.lstrip('@')},
+                                         collation=ignore_case)
     except Exception:
         logging.exception(f"Failed to remove {username}")
         await ctx.send(f"Could not remove {username}, check the logs.")

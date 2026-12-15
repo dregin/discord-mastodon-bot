@@ -2,12 +2,15 @@
 import re
 
 COMMENT_LIMIT = 1500
-_REPORT_LINK = re.compile(r'/admin/reports/(\d+)')
+# Every version of the bot ended its report messages with a "Link: <instance>/admin/reports/<id>" line
+_REPORT_LINK = re.compile(r'(?:^|\n)Link: \S*/admin/reports/(\d+)\s*\Z')
 
 
-def report_ids_in(text):
-    # Ids of the reports linked from a discord message, as posted by this and older versions of the bot
-    return [int(report_id) for report_id in _REPORT_LINK.findall(text or '')]
+def linked_report_id(text):
+    """The report a bot message is about, or None. Only the final line counts, because the report comment
+    in the middle of the message is written by whoever filed the report, and can contain anything."""
+    match = _REPORT_LINK.search(text or '')
+    return int(match.group(1)) if match else None
 
 
 def report_link(base_url, report_id):

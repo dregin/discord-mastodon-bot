@@ -1,4 +1,6 @@
 """A rabbitmq queue that keeps one connection open and reconnects when it has been dropped."""
+import logging
+
 import pika
 
 from common.config import RABBITMQ_URL
@@ -25,8 +27,8 @@ class RabbitQueue:
         try:
             if self.connection is not None and self.connection.is_open:
                 self.connection.close()
-        except Exception:
-            pass
+        except Exception as e:
+            logging.debug(f"Ignoring error while closing the rabbitmq connection: {e}")
         self.connection = None
         self.channel = None
 

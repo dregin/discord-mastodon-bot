@@ -8,7 +8,7 @@ from discord.ext import commands, tasks
 
 from common import health
 from common.config import open_collections, setup_logging
-from logic import describe_changes, render_message, report_ids_in, report_link, snapshot
+from logic import describe_changes, linked_report_id, render_message, report_link, snapshot
 
 setup_logging()
 
@@ -25,7 +25,8 @@ discord_token = os.environ['DISCORD_TOKEN']
 moderation_channel_name = os.environ['DISCORD_MODERATION_CHANNEL_NAME']
 intents = discord.Intents.default()
 intents.message_content = True
-bot = commands.Bot(command_prefix='!', intents=intents)
+# Report comments are written by whoever filed the report, so never let a message ping anyone
+bot = commands.Bot(command_prefix='!', intents=intents, allowed_mentions=discord.AllowedMentions.none())
 
 @bot.event
 async def on_ready():
@@ -57,7 +58,11 @@ class HistoryIndex:
         newest = self.last_id or 0
         async for message in history:
             newest = max(newest, message.id)
-            for report_id in report_ids_in(message.content):
+            # Anyone can type in the channel, so only believe the bot, or the webhook an older version posted with
+            if message.author != bot.user and message.webhook_id is None:
+                continue
+            report_id = linked_report_id(message.content)
+            if report_id is not None:
                 self.messages.setdefault(report_id, message)
         self.last_id = newest or None
         return {report_id: self.messages[report_id] for report_id in report_ids if report_id in self.messages}
@@ -108,7 +113,8 @@ async def refresh_message(channel, tracked_report, state):
     except (discord.NotFound, discord.Forbidden):
         # Deleted, in another channel, or posted by an older version of the bot
         logging.info(f"Can't refresh message for report {report_id}")
-    await asyncio.to_thread(reports_collection.update_one, {'report_id': report_id}, {'$set': {'message_version': MESSAGE_VERSION}})
+    await asyncio.to_thread(reports_collection.update_one, {'report_id': report_id},
+                            {'$set': {'message_version': MESSAGE_VERSION}})
 
 async def report_updated(channel, tracked_report, report):
     report_id = tracked_report['report_id']
@@ -116,7 +122,9 @@ async def report_updated(channel, tracked_report, report):
     old_state = tracked_report.get('state')
     # Reports stored before state tracking existed just get a baseline
     changes = describe_changes(old_state, new_state, link_for(report_id)) if old_state else []
-    if changes or old_state is None or any(old_state.get(k) != new_state[k] for k in ('assigned', 'action_taken', 'action_taken_by')):
+    status_changed = old_state is not None and any(
+        old_state.get(k) != new_state[k] for k in ('assigned', 'action_taken', 'action_taken_by'))
+    if changes or old_state is None or status_changed:
         try:
             original_message = await channel.fetch_message(tracked_report['discord_message_id'])
         except discord.NotFound:
@@ -127,8 +135,9 @@ async def report_updated(channel, tracked_report, report):
             return
         # Keep the status at the top of the original message up to date
         try:
-            await original_message.edit(content=render(report_id, tracked_report['reporter'], tracked_report['reportee'],
-                                                               tracked_report['report_comment'], new_state))
+            await original_message.edit(content=render(
+                report_id, tracked_report['reporter'], tracked_report['reportee'],
+                tracked_report['report_comment'], new_state))
         except discord.Forbidden:
             # Messages posted by an older version of the bot can't be edited
             logging.info(f"Can't edit message for report {report_id}")
@@ -168,7 +177,8 @@ async def mastodon_report_updates_loop(channel):
             except MastodonNotFoundError:
                 # The report no longer exists on the instance, stop tracking it
                 logging.warning(f"Report {tracked['report_id']} not found on mastodon, no longer tracking")
-                await asyncio.to_thread(reports_collection.update_one, {'report_id': tracked['report_id']}, {'$set': {'missing': True}})
+                await asyncio.to_thread(reports_collection.update_one, {'report_id': tracked['report_id']},
+                                        {'$set': {'missing': True}})
         tracked_reports = await asyncio.to_thread(find_tracked, list(reports))
         untracked = {r for r, report in reports.items() if r not in tracked_reports and not report['action_taken']}
         existing_messages = await history_index.find(channel, untracked) if untracked else {}

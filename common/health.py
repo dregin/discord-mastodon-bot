@@ -5,7 +5,8 @@ import os
 import sys
 import time
 
-HEALTH_FILE = os.environ.get('HEALTH_FILE', '/tmp/healthy')
+# Each container is its own single user environment, so a fixed name in /tmp is fine
+HEALTH_FILE = os.environ.get('HEALTH_FILE', '/tmp/healthy')  # noqa: S108  # nosec B108
 HEALTH_MAX_AGE = int(os.environ.get('HEALTH_MAX_AGE', '120'))
 
 

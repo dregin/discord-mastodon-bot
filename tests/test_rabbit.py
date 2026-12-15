@@ -77,7 +77,6 @@ from common.rabbit import RabbitQueue  # noqa: E402
 
 class RabbitQueueTest(unittest.TestCase):
     def setUp(self):
-        global broker
         broker.__init__()
         self.queue = RabbitQueue('q', url='amqp://example/%2f')
 

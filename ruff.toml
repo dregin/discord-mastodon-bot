@@ -1,0 +1,10 @@
+line-length = 120
+
+[lint]
+select = ["E", "F", "W", "B", "UP", "SIM", "S", "ASYNC", "RET", "PLE", "PLW", "C4"]
+ignore = [
+    "PLW0603",  # the snooper loop keeps a tick counter in a module level variable
+]
+
+[lint.per-file-ignores]
+"**/test_*.py" = ["S101"]

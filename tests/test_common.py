@@ -75,7 +75,10 @@ class LookupLocalAccountTest(unittest.TestCase):
     def test_other_http_errors_are_raised(self):
         error = HTTPError('url', 503, 'Unavailable', {}, None)
         with self.assertRaises(HTTPError):
-            lookup_local_account(self.BASE, 'alice', opener=fake_opener(error=error))
+            try:
+                lookup_local_account(self.BASE, 'alice', opener=fake_opener(error=error))
+            finally:
+                error.close()
 
     def test_network_errors_are_raised(self):
         with self.assertRaises(OSError):
@@ -94,6 +97,13 @@ class LookupLocalAccountTest(unittest.TestCase):
         opener = fake_opener({'username': 'x', 'acct': 'x'})
         for name in ('', '   ', '@', 'a/b'):
             self.assertIsNone(lookup_local_account(self.BASE, name, opener=opener))
+        self.assertEqual(opener.calls, [])
+
+    def test_only_web_addresses_are_used(self):
+        opener = fake_opener({'username': 'alice', 'acct': 'alice'})
+        for base in ('file:///etc', 'ftp://example.social', 'example.social'):
+            with self.assertRaises(ValueError):
+                lookup_local_account(base, 'alice', opener=opener)
         self.assertEqual(opener.calls, [])
 
     def test_the_name_is_url_encoded(self):
