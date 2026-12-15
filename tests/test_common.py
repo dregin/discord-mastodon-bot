@@ -8,7 +8,6 @@ from urllib.error import HTTPError
 
 from common import health
 from common.instance import lookup_local_account
-from common.migrate import classify
 
 
 class HealthTest(unittest.TestCase):
@@ -42,20 +41,6 @@ class HealthTest(unittest.TestCase):
 
     def test_touch_survives_an_unwritable_path(self):
         health.touch(os.path.join(self.dir.name, 'missing', 'healthy'))
-
-
-class ClassifyTest(unittest.TestCase):
-    def test_watched_user(self):
-        self.assertEqual(classify({'purpose': 'user_tracking', 'username': 'alice'}), 'user')
-
-    def test_report(self):
-        self.assertEqual(classify({'report_id': 5, 'reporter': 'a'}), 'report')
-
-    def test_user_without_a_username_is_not_copied(self):
-        self.assertIsNone(classify({'purpose': 'user_tracking'}))
-
-    def test_unrecognised(self):
-        self.assertIsNone(classify({'something': 'else'}))
 
 
 def fake_opener(body=None, error=None):

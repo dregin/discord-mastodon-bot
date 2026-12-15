@@ -28,9 +28,7 @@ Rename `.env.SAMPLE` to `.env` and update the variables with your own.
 `docker-compose up -d`
 
 # Data
-MongoDB database `config` holds the `watched_users` and `reports` collections. They used to share one
-collection called `transactions`. On first start the services copy the data out of it, once. The old
-collection is left alone as a backup and can be dropped when you no longer need it.
+MongoDB database `config` holds the `watched_users` and `reports` collections.
 
 # Health
 Each container touches a file while it is working, and Docker's health check fails if it goes quiet for two
