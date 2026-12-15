@@ -1,0 +1,3 @@
+discord.py==2.7.1
+pika==1.4.4
+pymongo==4.19.0

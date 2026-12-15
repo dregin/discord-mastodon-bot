@@ -34,5 +34,12 @@ MongoDB database `config` holds the `watched_users` and `reports` collections.
 Each container touches a file while it is working, and Docker's health check fails if it goes quiet for two
 minutes. See `docker compose ps`.
 
+# Dependencies
+Each service lists its direct dependencies in `requirements.in`. `requirements.txt` is generated from it with
+every package, direct or not, pinned to an exact version and hash, and the images install it with
+`--require-hashes`. To change a dependency, edit the `.in` file and run `./update_deps.sh` (add `--upgrade`
+to move everything to the newest versions), then commit the result. The base images are pinned by digest
+in the Dockerfiles and `docker-compose.yml`, so updating one is a deliberate edit.
+
 # Tests
 No dependencies needed: `./run_tests.sh`

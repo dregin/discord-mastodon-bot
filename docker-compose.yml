@@ -1,6 +1,6 @@
 services:
   mongo:
-    image: mongo:7.0.5
+    image: mongo:7.0.5@sha256:5a54d0323fe207d15dc48773a7b9e7e519f83ad94a19c2ddac201d7aae109eb1
     command: ["mongod", "--quiet"]
     logging:
       driver: json-file
@@ -15,7 +15,9 @@ services:
       MONGO_INITDB_DATABASE: 'mastocord'
     restart: always
   rabbit:
-    image: rabbitmq:3-management-alpine
+    # Pinned to the build that was running when this was pinned. The tag has since been rebuilt, so the digest
+    # is what counts, and the tag is only there for people to read.
+    image: rabbitmq:3.13.0-management-alpine@sha256:522451e0014c55385cab6be8ec2f9d0f91186654f005ba02c17fb6bdf33aa709
     environment:
       RABBITMQ_DEFAULT_USER: "${RABBITMQ_USER:-guest}"
       RABBITMQ_DEFAULT_PASS: "${RABBITMQ_PASSWORD:-guest}"
