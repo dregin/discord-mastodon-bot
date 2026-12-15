@@ -20,7 +20,8 @@ class RabbitQueue:
             self.close()
             self.connection = pika.BlockingConnection(self.params)
             self.channel = self.connection.channel()
-            self.channel.queue_declare(queue=self.queue)
+            # RabbitMQ 4 no longer allows transient queues that aren't exclusive, so the queue has to be durable
+            self.channel.queue_declare(queue=self.queue, durable=True)
 
     def close(self):
         # Closing the connection also puts any unacked message back on the queue

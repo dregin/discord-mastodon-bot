@@ -25,8 +25,8 @@ class FakeChannel:
     def is_closed(self):
         return not self.connection.is_open
 
-    def queue_declare(self, queue):
-        self.declared.append(queue)
+    def queue_declare(self, queue, durable=False):
+        self.declared.append((queue, durable))
         broker.queues.setdefault(queue, [])
 
     def basic_publish(self, exchange, routing_key, body):
@@ -84,7 +84,8 @@ class RabbitQueueTest(unittest.TestCase):
         self.assertEqual(len(broker.connections), 0)
         self.queue.publish('one')
         self.assertEqual(len(broker.connections), 1)
-        self.assertEqual(broker.connections[0].channels[0].declared, ['q'])
+        # RabbitMQ 4 refuses queues that aren't durable (or exclusive)
+        self.assertEqual(broker.connections[0].channels[0].declared, [('q', True)])
         self.assertEqual(broker.queues['q'], ['one'])
 
     def test_reuses_one_connection(self):
