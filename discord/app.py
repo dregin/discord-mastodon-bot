@@ -1,3 +1,4 @@
+import asyncio
 import discord
 import json
 import logging
@@ -14,6 +15,9 @@ logging.basicConfig(level=LOG_LEVEL)
 
 snooper_channel_name = os.environ['DISCORD_SNOOPER_CHANNEL_NAME']
 
+QUEUE = 'masto_posts_to_snoop'
+TRACKING = 'user_tracking'
+
 intents = discord.Intents.default()
 intents.message_content = True
 bot = commands.Bot(command_prefix='!', intents=intents)
@@ -27,6 +31,8 @@ rmq_url = 'amqp://guest:guest@rabbit/%2f'
 rmq_params = pika.URLParameters(rmq_url)
 rmq_params.socket_timeout = 5
 
+# pymongo and pika block, so every call to them from a command or task goes through asyncio.to_thread
+
 @bot.group(invoke_without_command=True)
 async def snooper(ctx):
     return
@@ -35,29 +41,71 @@ async def snooper(ctx):
 @snooper.command()
 async def add(ctx, username):
     # TODO: Validate username is actually active on the mastodon instance
-    doc = {'purpose': 'user_tracking', 'username': username}
-    mongo_trans.update_one(doc, { '$set': doc }, upsert=True)
+    doc = {'purpose': TRACKING, 'username': username}
+    try:
+        await asyncio.to_thread(mongo_trans.update_one, doc, {'$set': doc}, upsert=True)
+    except Exception:
+        logging.exception(f"Failed to add {username}")
+        await ctx.send(f"Could not add {username}, check the logs.")
+        return
     await ctx.send(f"user: {username} added to watch list.")
 
 @snooper.command()
 async def remove(ctx, username):
-    rem_filter = {'username': username}
+    # Only remove watch list entries, the collection holds other kinds of document too
+    rem_filter = {'purpose': TRACKING, 'username': username}
     try:
-        tracked_masto_users = mongo_trans.delete_one(rem_filter)
+        result = await asyncio.to_thread(mongo_trans.delete_one, rem_filter)
+    except Exception:
+        logging.exception(f"Failed to remove {username}")
+        await ctx.send(f"Could not remove {username}, check the logs.")
+        return
+    if result.deleted_count:
         await ctx.send(f'Successfully removed {username}')
-    except Exception as e:
-        logging.error(e)
+    else:
+        await ctx.send(f'{username} is not on the watch list.')
+
+def find_tracked_usernames():
+    return [user['username'] for user in mongo_trans.find({'purpose': TRACKING})]
 
 @snooper.command(name='list')
 async def list_users(ctx):
     try:
-        doc_filter = {'purpose': 'user_tracking'}
-        tracked_masto_users = mongo_trans.find(doc_filter)
-        message = '\n'.join([user['username'] for user in tracked_masto_users])
-        message = message if message else "No users being tracked."
-        await ctx.send(message)
-    except Exception as e:
-        logging.error(e)
+        usernames = await asyncio.to_thread(find_tracked_usernames)
+    except Exception:
+        logging.exception("Failed to list watched users")
+        await ctx.send("Could not read the watch list, check the logs.")
+        return
+    await ctx.send('\n'.join(usernames) if usernames else "No users being tracked.")
+
+class Queue:
+    # Keeps one rabbitmq connection open between polls. Only used from the polling loop, one call at a time.
+    def __init__(self):
+        self.connection = None
+        self.channel = None
+
+    def get(self):
+        if self.channel is None or self.channel.is_closed:
+            self.close()
+            self.connection = pika.BlockingConnection(rmq_params)
+            self.channel = self.connection.channel()
+            self.channel.queue_declare(queue=QUEUE)
+        return self.channel.basic_get(QUEUE)
+
+    def ack(self, delivery_tag):
+        self.channel.basic_ack(delivery_tag)
+
+    def close(self):
+        # Closing the connection also puts any unacked message back on the queue
+        try:
+            if self.connection is not None and self.connection.is_open:
+                self.connection.close()
+        except Exception:
+            pass
+        self.connection = None
+        self.channel = None
+
+queue = Queue()
 
 @bot.event
 async def on_ready():
@@ -87,29 +135,23 @@ async def mastodon_snooper_loop():
         logging.error(f"Could not find channel {snooper_channel_name}")
         return
 
-    # RabbitMQ setup
     try:
-        connection = pika.BlockingConnection(rmq_params)
-    except pika.exceptions.AMQPConnectionError:
-        return
-
-    try:
-        rmq_channel = connection.channel()
-        rmq_channel.queue_declare(queue='masto_posts_to_snoop')
         logging.debug("Checking RMQ for messages")
-        method_frame, header_frame, body = rmq_channel.basic_get('masto_posts_to_snoop')
+        method_frame, header_frame, body = await asyncio.to_thread(queue.get)
         if method_frame:
-            logging.debug(body)
-            status = json.loads(body)
             logging.info(f"Got a message: {body}")
-            await discord_channel.send(status['url'])
-            rmq_channel.basic_ack(method_frame.delivery_tag)
-    except pika.exceptions.ChannelClosedByBroker:
-        pass
+            try:
+                url = json.loads(body)['url']
+            except (ValueError, KeyError, TypeError):
+                # Redelivering a message we can't read would block the queue for good
+                logging.error(f"Dropping unreadable message: {body}")
+            else:
+                await discord_channel.send(url)
+            await asyncio.to_thread(queue.ack, method_frame.delivery_tag)
     except Exception:
-        # An unhandled exception would stop the loop for good
+        # An unhandled exception would stop the loop for good. Reconnect on the next tick,
+        # which also puts an unacked message back on the queue so it is sent again.
         logging.exception("Failed to post mastodon message to discord")
-    finally:
-        connection.close()
+        await asyncio.to_thread(queue.close)
 
 bot.run(discord_token)
