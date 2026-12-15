@@ -9,9 +9,12 @@ from discord.ext import commands, tasks
 from pymongo.collation import Collation
 
 from common import health
-from common.config import SNOOPER_QUEUE, open_collections, setup_logging
+from common.alerts import OutageTracker, crash_loop, format_event, record_start
+from common.config import ALERT_QUEUE, SNOOPER_QUEUE, env_value, open_collections, setup_logging
+from common.discord_util import send_alert
 from common.instance import lookup_local_account
 from common.rabbit import RabbitQueue
+from datetime import UTC, datetime
 
 # Load the ENV vars from .env
 discord_token = os.environ['DISCORD_TOKEN']
@@ -19,6 +22,8 @@ setup_logging()
 
 snooper_channel_name = os.environ['DISCORD_SNOOPER_CHANNEL_NAME']
 mastodon_base_url = os.environ['MASTODON_BASE_URL']
+# Problems with the bots go here, including the ones other services leave in the alert queue
+alert_channel_name = env_value('DISCORD_ALERT_CHANNEL_NAME', snooper_channel_name)
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -26,8 +31,20 @@ intents.message_content = True
 bot = commands.Bot(command_prefix=os.environ.get('COMMAND_PREFIX', '!'), intents=intents,
                    allowed_mentions=discord.AllowedMentions.none())
 
-watched_users, _ = open_collections()
+collections = open_collections()
+watched_users = collections.users
 queue = RabbitQueue(SNOOPER_QUEUE)
+alert_queue = RabbitQueue(ALERT_QUEUE)
+
+outages = OutageTracker(int(env_value('ALERT_AFTER_FAILURES', '6')))
+# More posts than this waiting, for a while, means the snooper can't keep up or has stopped
+BACKLOG_LIMIT = int(env_value('SNOOPER_BACKLOG_ALERT', '100'))
+SNOOPER_DOWN = "The snooper can't read its queue or post to Discord"
+SNOOPER_BEHIND = "The snooper is far behind with watched users' posts"
+
+async def alert(event, what):
+    if event:
+        await send_alert(bot, alert_channel_name, format_event(event, what))
 
 # pymongo, pika and urllib block, so every call to them from a command or task goes through asyncio.to_thread
 
@@ -111,11 +128,43 @@ async def list_users(ctx):
         return
     await ctx.send('\n'.join(usernames) if usernames else "No users being tracked.")
 
+async def check_for_crash_loop():
+    # docker restarts a crashing bot without telling anyone, so count the starts and say when it keeps happening
+    try:
+        starts = await asyncio.to_thread(record_start, collections.state, 'snooper')
+        if crash_loop(starts, datetime.now(UTC)):
+            await send_alert(bot, alert_channel_name, "⚠️ The snooper keeps restarting "
+                             "(4 starts within 15 minutes). Check its logs.")
+    except Exception:
+        logging.exception("Could not check for a restart loop")
+
 @bot.event
 async def on_ready():
     logging.info(f"Snooper logged in as {bot.user}")
     if not mastodon_snooper_loop.is_running():
+        await check_for_crash_loop()
         mastodon_snooper_loop.start()
+
+async def post_queued_alerts():
+    # The service that reads Mastodon can't talk to Discord, so it leaves its alerts in a queue for this bot to post
+    try:
+        for _ in range(5):
+            method_frame, _, body = await asyncio.to_thread(alert_queue.get)
+            if method_frame is None:
+                return
+            try:
+                text = json.loads(body)['text']
+            except (ValueError, KeyError, TypeError):
+                logging.error(f"Dropping unreadable alert: {body}")
+                text = None
+            if text and discord.utils.get(bot.get_all_channels(), name=alert_channel_name) is None:
+                logging.error(f"Could not find alert channel {alert_channel_name}, dropping alert: {text}")
+            elif text and not await send_alert(bot, alert_channel_name, text):
+                raise RuntimeError("Could not post an alert")  # closing the connection puts it back on the queue
+            await asyncio.to_thread(alert_queue.ack, method_frame.delivery_tag)
+    except Exception:
+        logging.exception("Failed to post queued alerts")
+        await asyncio.to_thread(alert_queue.close)
 
 # The discord gateway can get stuck after a failed reconnect. If we stay disconnected, exit so docker restarts us.
 MAX_NOT_READY_TICKS = 12
@@ -135,11 +184,14 @@ async def mastodon_snooper_loop():
             os._exit(1)
         return
 
+    await post_queued_alerts()
+
     discord_channel = discord.utils.get(bot.get_all_channels(), name=snooper_channel_name)
     if discord_channel is None:
         logging.error(f"Could not find channel {snooper_channel_name}")
         return
 
+    waiting = 0
     try:
         logging.debug("Checking RMQ for messages")
         method_frame, header_frame, body = await asyncio.to_thread(queue.get)
@@ -153,10 +205,18 @@ async def mastodon_snooper_loop():
             else:
                 await discord_channel.send(url)
             await asyncio.to_thread(queue.ack, method_frame.delivery_tag)
-    except Exception:
+            waiting = method_frame.message_count  # how many are left behind this one
+    except Exception as e:
         # An unhandled exception would stop the loop for good. Reconnect on the next tick,
         # which also puts an unacked message back on the queue so it is sent again.
         logging.exception("Failed to post mastodon message to discord")
         await asyncio.to_thread(queue.close)
+        await alert(outages.failure('snooper', f"{type(e).__name__}: {e}"), SNOOPER_DOWN)
+        return
+    await alert(outages.success('snooper'), SNOOPER_DOWN)
+    if waiting > BACKLOG_LIMIT:
+        await alert(outages.failure('snooper-behind', f"{waiting} posts waiting"), SNOOPER_BEHIND)
+    else:
+        await alert(outages.success('snooper-behind'), SNOOPER_BEHIND)
 
 bot.run(discord_token)
