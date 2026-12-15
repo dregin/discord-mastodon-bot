@@ -4,14 +4,13 @@ import os
 import re
 
 from mastodon import Mastodon, MastodonNotFoundError
-from pymongo import MongoClient
 import discord
 from discord.ext import commands, tasks
 
+from common.config import mongo_collection, setup_logging
 from logic import describe_changes, render_message, report_link, snapshot
 
-LOG_LEVEL = os.environ.get('LOG_LEVEL', 'INFO').upper()
-logging.basicConfig(level=LOG_LEVEL)
+setup_logging()
 
 # mastodon setup
 mastodon_base_url = os.environ['MASTODON_BASE_URL'] # https://mastodon.ie
@@ -19,10 +18,7 @@ mastodon_report_tracker_token = os.environ['MASTODON_REPORT_TRACKER_TOKEN']
 m = Mastodon(access_token = mastodon_report_tracker_token, api_base_url = mastodon_base_url)
 
 # mongo setup
-mongo_uri = 'mongodb://mongo:27017/'
-mongo_client = MongoClient(mongo_uri)
-mongo_db = mongo_client.config
-mongo_trans = mongo_db.transactions
+mongo_trans = mongo_collection()
 
 # discord setup
 discord_token = os.environ['DISCORD_TOKEN']

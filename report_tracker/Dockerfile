@@ -1,6 +1,7 @@
 FROM python:3.14-alpine
-RUN mkdir /app
 WORKDIR /app
-COPY requirements.txt .
+COPY report_tracker/requirements.txt .
 RUN pip install -r requirements.txt
-COPY app.py logic.py .
+COPY common ./common
+COPY report_tracker/app.py .
+COPY report_tracker/logic.py .

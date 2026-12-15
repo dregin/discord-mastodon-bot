@@ -3,33 +3,24 @@ import discord
 import json
 import logging
 import os
-import pika
 
 from discord.ext import commands, tasks
-from pymongo import MongoClient
+
+from common.config import PURPOSE_USER_TRACKING, SNOOPER_QUEUE, mongo_collection, setup_logging
+from common.rabbit import RabbitQueue
 
 # Load the ENV vars from .env
 discord_token = os.environ['DISCORD_TOKEN']
-LOG_LEVEL = os.environ.get('LOG_LEVEL', 'INFO').upper()
-logging.basicConfig(level=LOG_LEVEL)
+setup_logging()
 
 snooper_channel_name = os.environ['DISCORD_SNOOPER_CHANNEL_NAME']
-
-QUEUE = 'masto_posts_to_snoop'
-TRACKING = 'user_tracking'
 
 intents = discord.Intents.default()
 intents.message_content = True
 bot = commands.Bot(command_prefix='!', intents=intents)
 
-mongo_uri = 'mongodb://mongo:27017/'
-mongo_client = MongoClient(mongo_uri)
-mongo_db = mongo_client.config
-mongo_trans = mongo_db.transactions
-
-rmq_url = 'amqp://guest:guest@rabbit/%2f'
-rmq_params = pika.URLParameters(rmq_url)
-rmq_params.socket_timeout = 5
+mongo_trans = mongo_collection()
+queue = RabbitQueue(SNOOPER_QUEUE)
 
 # pymongo and pika block, so every call to them from a command or task goes through asyncio.to_thread
 
@@ -38,10 +29,32 @@ async def snooper(ctx):
     return
 
 
+# Who may change the watch list: server administrators, and anyone with one of these roles (case-insensitive)
+MANAGER_ROLES = {r.strip().lower() for r in os.environ.get('SNOOPER_MANAGER_ROLES', 'admin,moderator').split(',') if r.strip()}
+
+def is_snooper_manager(ctx):
+    if ctx.guild is None:
+        return False
+    if ctx.author.guild_permissions.administrator:
+        return True
+    return any(role.name.lower() in MANAGER_ROLES for role in ctx.author.roles)
+
+@bot.event
+async def on_command_error(ctx, error):
+    if isinstance(error, commands.CommandNotFound):
+        return
+    if isinstance(error, commands.CheckFailure):
+        await ctx.send("Only moderators and admins can change the watch list.")
+    elif isinstance(error, commands.MissingRequiredArgument):
+        await ctx.send(f"Usage: `!snooper {ctx.command.name} <username>`")
+    else:
+        logging.error(f"Error in command {ctx.command}", exc_info=error)
+
 @snooper.command()
+@commands.check(is_snooper_manager)
 async def add(ctx, username):
     # TODO: Validate username is actually active on the mastodon instance
-    doc = {'purpose': TRACKING, 'username': username}
+    doc = {'purpose': PURPOSE_USER_TRACKING, 'username': username}
     try:
         await asyncio.to_thread(mongo_trans.update_one, doc, {'$set': doc}, upsert=True)
     except Exception:
@@ -51,9 +64,10 @@ async def add(ctx, username):
     await ctx.send(f"user: {username} added to watch list.")
 
 @snooper.command()
+@commands.check(is_snooper_manager)
 async def remove(ctx, username):
     # Only remove watch list entries, the collection holds other kinds of document too
-    rem_filter = {'purpose': TRACKING, 'username': username}
+    rem_filter = {'purpose': PURPOSE_USER_TRACKING, 'username': username}
     try:
         result = await asyncio.to_thread(mongo_trans.delete_one, rem_filter)
     except Exception:
@@ -66,7 +80,7 @@ async def remove(ctx, username):
         await ctx.send(f'{username} is not on the watch list.')
 
 def find_tracked_usernames():
-    return [user['username'] for user in mongo_trans.find({'purpose': TRACKING})]
+    return [user['username'] for user in mongo_trans.find({'purpose': PURPOSE_USER_TRACKING})]
 
 @snooper.command(name='list')
 async def list_users(ctx):
@@ -77,35 +91,6 @@ async def list_users(ctx):
         await ctx.send("Could not read the watch list, check the logs.")
         return
     await ctx.send('\n'.join(usernames) if usernames else "No users being tracked.")
-
-class Queue:
-    # Keeps one rabbitmq connection open between polls. Only used from the polling loop, one call at a time.
-    def __init__(self):
-        self.connection = None
-        self.channel = None
-
-    def get(self):
-        if self.channel is None or self.channel.is_closed:
-            self.close()
-            self.connection = pika.BlockingConnection(rmq_params)
-            self.channel = self.connection.channel()
-            self.channel.queue_declare(queue=QUEUE)
-        return self.channel.basic_get(QUEUE)
-
-    def ack(self, delivery_tag):
-        self.channel.basic_ack(delivery_tag)
-
-    def close(self):
-        # Closing the connection also puts any unacked message back on the queue
-        try:
-            if self.connection is not None and self.connection.is_open:
-                self.connection.close()
-        except Exception:
-            pass
-        self.connection = None
-        self.channel = None
-
-queue = Queue()
 
 @bot.event
 async def on_ready():
