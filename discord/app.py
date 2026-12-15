@@ -85,7 +85,7 @@ async def on_command_error(ctx, error):
                  help="Starts forwarding the public posts of a local Mastodon user. The account has to exist on this "
                       "instance. Use the plain username, e.g. `snooper add dregotest`. Moderators and admins only.")
 @commands.check(is_snooper_manager)
-async def add(ctx, username):
+async def add(ctx, username=commands.parameter(description="the local account's username")):
     # Only local accounts show up on the timeline the snooper watches, and the instance knows how they are spelled
     try:
         account = await asyncio.to_thread(lookup_local_account, mastodon_base_url, username)
@@ -110,7 +110,7 @@ async def add(ctx, username):
                  help="Stops forwarding a user's posts, e.g. `snooper remove dregotest`. "
                       "Moderators and admins only.")
 @commands.check(is_snooper_manager)
-async def remove(ctx, username):
+async def remove(ctx, username=commands.parameter(description="the username to stop watching")):
     # Usernames aren't case sensitive on mastodon, so don't make the person get the case right
     ignore_case = Collation(locale='en', strength=2)
     try:
@@ -170,7 +170,7 @@ async def run_domain_command(ctx, action, *args):
                 "why. Use `domain block` and `domain unblock` to change the block list. "
                 "Moderators and admins only.")
 @commands.check(is_snooper_manager)
-async def domain(ctx, name=None):
+async def domain(ctx, name=commands.parameter(default=None, description="the domain, e.g. example.com")):
     if name is None:
         await ctx.send(f"`{ctx.prefix}domain <domain>` shows what Mastodon knows about it, "
                        f"`{ctx.prefix}domain block <domain> [{'|'.join(SEVERITIES)}]` blocks it "
@@ -191,7 +191,9 @@ async def domain(ctx, name=None):
                      "that is already blocked is left alone, and the instance's own domain is refused. "
                      "Moderators and admins only.")
 @commands.check(is_snooper_manager)
-async def domain_block(ctx, name, severity=DEFAULT_SEVERITY):
+async def domain_block(ctx, name=commands.parameter(description="the domain to block, e.g. example.com"),
+                       severity=commands.parameter(default=DEFAULT_SEVERITY,
+                                                   description="silence, suspend or noop (default: suspend)")):
     domain_name = normalize_domain(name)
     if domain_name is None:
         await ctx.send("That doesn't look like a domain name, give it as `example.com`.")
@@ -206,11 +208,11 @@ async def domain_block(ctx, name, severity=DEFAULT_SEVERITY):
     logging.warning(f"{ctx.author} ({ctx.author.id}) is blocking {domain_name} ({severity})")
     await run_domain_command(ctx, block_domain, domain_name, severity, str(ctx.author))
 
-@domain.command(name='unblock', brief="Unblock a domain",
+@domain.command(name='unblock', usage="<domain>", brief="Unblock a domain",
                 help="Takes a domain off the block list, e.g. `domain unblock example.com`. Anything a suspend "
                      "already removed doesn't come back. Moderators and admins only.")
 @commands.check(is_snooper_manager)
-async def domain_unblock(ctx, name):
+async def domain_unblock(ctx, name=commands.parameter(description="the domain to unblock")):
     domain_name = normalize_domain(name)
     if domain_name is None:
         await ctx.send("That doesn't look like a domain name, give it as `example.com`.")

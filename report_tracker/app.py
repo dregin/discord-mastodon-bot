@@ -54,7 +54,9 @@ async def alert(event, what):
 intents = discord.Intents.default()
 intents.message_content = True
 # Report comments are written by whoever filed the report, so never let a message ping anyone
-bot = commands.Bot(command_prefix='!', intents=intents, allowed_mentions=discord.AllowedMentions.none())
+# This bot has no commands. Without help_command=None it would answer the snooper's !help with "no command found"
+bot = commands.Bot(command_prefix=commands.when_mentioned, help_command=None, intents=intents,
+                   allowed_mentions=discord.AllowedMentions.none())
 
 async def check_for_crash_loop():
     # docker restarts a crashing bot without telling anyone, so count the starts and say when it keeps happening
