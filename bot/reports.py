@@ -4,36 +4,24 @@ import os
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from mastodon import Mastodon, MastodonNotFoundError
 import discord
-from discord.ext import commands, tasks
+from discord.ext import tasks
+from mastodon import Mastodon, MastodonNotFoundError
 
 from common import health
-from common.alerts import OutageTracker, crash_loop, format_event, record_start
-from common.config import env_value, open_collections, setup_logging
-from common.discord_util import send_alert
+from common.alerts import OutageTracker
+from common.config import env_value
+from core import alert, bot, collections, mastodon_base_url, moderation_channel_name  # noqa: F401
 from logic import (HISTORY_CAP, build_context, describe_changes, linked_report_id, render_message, report_link,
                    snapshot)
 from reminders import (due_reminders, format_reminder, format_summary, in_active_hours, parse_active_hours,
                        summary_due)
 
-setup_logging()
-
-# mastodon setup
-mastodon_base_url = os.environ['MASTODON_BASE_URL'] # https://mastodon.ie
-mastodon_report_tracker_token = os.environ['MASTODON_REPORT_TRACKER_TOKEN']
 # The library waits five minutes for an answer unless told otherwise, which would leave the poller stuck for that long
-m = Mastodon(access_token = mastodon_report_tracker_token, api_base_url = mastodon_base_url, request_timeout=30)
+m = Mastodon(access_token=os.environ['MASTODON_REPORT_TRACKER_TOKEN'], api_base_url=mastodon_base_url,
+             request_timeout=30)
 
-# mongo setup
-collections = open_collections()
 reports_collection = collections.reports
-
-# discord setup
-discord_token = os.environ['DISCORD_TOKEN']
-moderation_channel_name = os.environ['DISCORD_MODERATION_CHANNEL_NAME']
-# Problems with the bot itself go here. By default that is the moderation channel.
-alert_channel_name = env_value('DISCORD_ALERT_CHANNEL_NAME', moderation_channel_name)
 
 # Reminders for reports nobody has picked up. All of these can be changed with environment variables.
 STALE_AFTER = timedelta(hours=float(env_value('STALE_REPORT_HOURS', '12')))
@@ -47,40 +35,6 @@ SUMMARY_HOUR = None if SUMMARY_SETTING == 'off' else int(SUMMARY_SETTING)
 outages = OutageTracker(int(env_value('ALERT_AFTER_FAILURES', '6')))
 POLLING = "The report tracker can't fetch reports from Mastodon"
 POSTING = "The report tracker can't post report updates to Discord"
-
-async def alert(event, what):
-    if event:
-        await send_alert(bot, alert_channel_name, format_event(event, what))
-intents = discord.Intents.default()
-intents.message_content = True
-# Report comments are written by whoever filed the report, so never let a message ping anyone
-# This bot has no commands. Without help_command=None it would answer the snooper's !help with "no command found"
-bot = commands.Bot(command_prefix=commands.when_mentioned, help_command=None, intents=intents,
-                   allowed_mentions=discord.AllowedMentions.none())
-
-async def check_for_crash_loop():
-    # docker restarts a crashing bot without telling anyone, so count the starts and say when it keeps happening
-    try:
-        starts = await asyncio.to_thread(record_start, collections.state, 'report_tracker')
-        if crash_loop(starts, datetime.now(UTC)):
-            await send_alert(bot, alert_channel_name, "⚠️ The report tracker keeps restarting "
-                             "(4 starts within 15 minutes). Check its logs.")
-    except Exception:
-        logging.exception("Could not check for a restart loop")
-
-@bot.event
-async def on_ready():
-    logging.info(f"Mastodon Report Tracker logged in as {bot.user}")
-    if mastodon_report_updates_loop.is_running():
-        # on_ready fires again after a reconnect
-        return
-    channel = discord.utils.get(bot.get_all_channels(), name=moderation_channel_name)
-    if channel is None:
-        logging.error(f"Could not find channel {moderation_channel_name}")
-        return
-    await check_for_crash_loop()
-    mastodon_report_updates_loop.start(channel)
-    reminders_loop.start(channel)
 
 class HistoryIndex:
     # Reports posted by an older version of the bot were never stored in mongo, but their discord messages
@@ -330,5 +284,3 @@ async def reminders_loop(channel):
     except Exception:
         # An unhandled exception would stop the loop for good
         logging.exception("Failed to send reminders")
-
-bot.run(discord_token)

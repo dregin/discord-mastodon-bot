@@ -43,52 +43,30 @@ services:
       - mongo
       - rabbit
     restart: always
-  discord:
+  bot:
     environment:
       DISCORD_TOKEN: "$DISCORD_TOKEN"
+      DISCORD_MODERATION_CHANNEL_NAME: "$DISCORD_MODERATION_CHANNEL_NAME"
       DISCORD_SNOOPER_CHANNEL_NAME: "$DISCORD_SNOOPER_CHANNEL_NAME"
       MASTODON_BASE_URL: "${MASTODON_BASE_URL}"
+      MASTODON_REPORT_TRACKER_TOKEN: "${MASTODON_REPORT_TRACKER_TOKEN}"
+      MASTODON_DOMAIN_TOKEN: "${MASTODON_DOMAIN_TOKEN:-}"
       COMMAND_PREFIX: "${COMMAND_PREFIX:-!}"
       DISCORD_ALERT_CHANNEL_NAME: "${DISCORD_ALERT_CHANNEL_NAME:-${DISCORD_MODERATION_CHANNEL_NAME}}"
       ALERT_AFTER_FAILURES: "${ALERT_AFTER_FAILURES:-}"
       SNOOPER_BACKLOG_ALERT: "${SNOOPER_BACKLOG_ALERT:-}"
       SNOOPER_MANAGER_ROLES: "${SNOOPER_MANAGER_ROLES:-admin,moderator}"
-      MASTODON_DOMAIN_TOKEN: "${MASTODON_DOMAIN_TOKEN:-}"
-      RABBITMQ_URL: "amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbit/%2f"
-      LOG_LEVEL: WARN
-    build:
-      context: .
-      dockerfile: discord/Dockerfile
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    command: python -u ./app.py
-    depends_on:
-      - mongo
-      - rabbit
-    restart: always
-  report_tracker:
-    environment:
-      DISCORD_MODERATION_CHANNEL_NAME: "$DISCORD_MODERATION_CHANNEL_NAME"
-      DISCORD_TOKEN: "$DISCORD_TOKEN"
-      MASTODON_BASE_URL: "${MASTODON_BASE_URL}"
-      MASTODON_REPORT_TRACKER_TOKEN: "${MASTODON_REPORT_TRACKER_TOKEN}"
-      DISCORD_ALERT_CHANNEL_NAME: "${DISCORD_ALERT_CHANNEL_NAME:-${DISCORD_MODERATION_CHANNEL_NAME}}"
-      ALERT_AFTER_FAILURES: "${ALERT_AFTER_FAILURES:-}"
       STALE_REPORT_HOURS: "${STALE_REPORT_HOURS:-}"
       REMINDER_REPEAT_HOURS: "${REMINDER_REPEAT_HOURS:-}"
       REMINDER_ROLE: "${REMINDER_ROLE:-}"
       REMINDER_ACTIVE_HOURS: "${REMINDER_ACTIVE_HOURS:-}"
       REMINDER_TIMEZONE: "${REMINDER_TIMEZONE:-}"
       DAILY_SUMMARY_HOUR: "${DAILY_SUMMARY_HOUR:-}"
+      RABBITMQ_URL: "amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbit/%2f"
       LOG_LEVEL: INFO
     build:
       context: .
-      dockerfile: report_tracker/Dockerfile
+      dockerfile: bot/Dockerfile
     read_only: true
     tmpfs:
       - /tmp

@@ -59,6 +59,14 @@ otherwise. One message when something goes down, and one when it is back:
 "Down" means 6 failures in a row, about a minute. The Mastodon reader has no Discord connection of its own, so it
 leaves its alerts in a queue for the snooper bot to post.
 
+# How it fits together
+- `bot` is the Discord bot. One process and one Discord connection run the report tracker, the snooper and the
+  domain commands, each in its own module under `bot/`, with `core.py` holding what they share. The report tracker
+  and the domain commands use separate Mastodon tokens, so a token only has the permissions its job needs.
+- `mastodon` reads the instance's public timeline and queues the posts of watched users for the bot. It has no
+  Discord connection, so it leaves its alerts in a queue for the bot to post.
+- `mongo` holds the watch list, the reports being tracked and a little state. `rabbit` carries the queues.
+
 # Configuration
 Rename `.env.SAMPLE` to `.env` and update the variables with your own.
 
@@ -71,12 +79,12 @@ in place of `docker compose`:
 
 ```
 ./dev.sh up -d --build
-./dev.sh logs -f report_tracker
+./dev.sh logs -f bot
 ./dev.sh down
 ```
 
 The dev stack has its own containers, database (`data/mongo-dev`) and queue, and posts everything to `#bot-test`.
-It answers to `?snooper` rather than `!snooper`, so it doesn't answer the same commands as the real bot when they
+It answers to `?` rather than `!` (`?snooper`, `?domain`), so it doesn't answer the same commands as the real bot when they
 share a Discord token.
 
 # Data
@@ -98,7 +106,7 @@ Each container touches a file while it is working, and Docker's health check fai
 minutes. See `docker compose ps`.
 
 # Dependencies
-Each service lists its direct dependencies in `requirements.in`. `requirements.txt` is generated from it with
+The `bot` and `mastodon` services list their direct dependencies in `requirements.in`. `requirements.txt` is generated from it with
 every package, direct or not, pinned to an exact version and hash, and the images install it with
 `--require-hashes`. To change a dependency, edit the `.in` file and run `./update_deps.sh` (add `--upgrade`
 to move everything to the newest versions), then commit the result. The base images are pinned by digest

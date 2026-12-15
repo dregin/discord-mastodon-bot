@@ -1,4 +1,0 @@
-discord.py==2.7.1
-Mastodon.py==2.3.3
-pika==1.4.4
-pymongo==4.19.0
