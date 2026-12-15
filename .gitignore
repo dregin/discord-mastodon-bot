@@ -1,4 +1,6 @@
 .env
 data/mongo/*
+data/mongo-dev/*
+.env.dev
 *.swp
 __pycache__/

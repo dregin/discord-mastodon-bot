@@ -1,5 +1,5 @@
 .git
-.env
+.env*
 data
 **/__pycache__
 **/test_*.py

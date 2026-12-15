@@ -27,6 +27,20 @@ Rename `.env.SAMPLE` to `.env` and update the variables with your own.
 # Deployment
 `docker-compose up -d`
 
+# Development
+To try a change without touching the real channels, make a `.env.dev` from `.env.dev.SAMPLE` and use `./dev.sh`
+in place of `docker compose`:
+
+```
+./dev.sh up -d --build
+./dev.sh logs -f report_tracker
+./dev.sh down
+```
+
+The dev stack has its own containers, database (`data/mongo-dev`) and queue, and posts everything to `#bot-test`.
+It answers to `?snooper` rather than `!snooper`, so it doesn't answer the same commands as the real bot when they
+share a Discord token.
+
 # Data
 MongoDB database `mastocord` holds the `watched_users` and `reports` collections.
 

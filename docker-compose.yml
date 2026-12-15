@@ -9,7 +9,7 @@ services:
         max-file: "3"
     volumes:
       - type: bind
-        source: ./data/mongo
+        source: "${MONGO_DATA_DIR:-./data/mongo}"
         target: /data/db
     environment:
       MONGO_INITDB_DATABASE: 'mastocord'
@@ -47,6 +47,7 @@ services:
       DISCORD_TOKEN: "$DISCORD_TOKEN"
       DISCORD_SNOOPER_CHANNEL_NAME: "$DISCORD_SNOOPER_CHANNEL_NAME"
       MASTODON_BASE_URL: "${MASTODON_BASE_URL}"
+      COMMAND_PREFIX: "${COMMAND_PREFIX:-!}"
       SNOOPER_MANAGER_ROLES: "${SNOOPER_MANAGER_ROLES:-admin,moderator}"
       RABBITMQ_URL: "amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASSWORD:-guest}@rabbit/%2f"
       LOG_LEVEL: WARN

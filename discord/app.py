@@ -22,7 +22,9 @@ mastodon_base_url = os.environ['MASTODON_BASE_URL']
 
 intents = discord.Intents.default()
 intents.message_content = True
-bot = commands.Bot(command_prefix='!', intents=intents, allowed_mentions=discord.AllowedMentions.none())
+# The dev environment sets another prefix, so it and the real bot don't both answer the same command
+bot = commands.Bot(command_prefix=os.environ.get('COMMAND_PREFIX', '!'), intents=intents,
+                   allowed_mentions=discord.AllowedMentions.none())
 
 watched_users, _ = open_collections()
 queue = RabbitQueue(SNOOPER_QUEUE)
@@ -52,7 +54,7 @@ async def on_command_error(ctx, error):
     if isinstance(error, commands.CheckFailure):
         await ctx.send("Only moderators and admins can change the watch list.")
     elif isinstance(error, commands.MissingRequiredArgument):
-        await ctx.send(f"Usage: `!snooper {ctx.command.name} <username>`")
+        await ctx.send(f"Usage: `{ctx.prefix}snooper {ctx.command.name} <username>`")
     else:
         logging.error(f"Error in command {ctx.command}", exc_info=error)
 
