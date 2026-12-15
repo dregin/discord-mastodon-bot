@@ -4,7 +4,7 @@ import os
 
 # mongo
 MONGO_URI = os.environ.get('MONGO_URI', 'mongodb://mongo:27017/')
-MONGO_DB = os.environ.get('MONGO_DB', 'config')
+MONGO_DB = os.environ.get('MONGO_DB', 'mastocord')
 MONGO_USERS_COLLECTION = os.environ.get('MONGO_USERS_COLLECTION', 'watched_users')
 MONGO_REPORTS_COLLECTION = os.environ.get('MONGO_REPORTS_COLLECTION', 'reports')
 

@@ -28,18 +28,18 @@ Rename `.env.SAMPLE` to `.env` and update the variables with your own.
 `docker-compose up -d`
 
 # Data
-MongoDB database `config` holds the `watched_users` and `reports` collections.
+MongoDB database `mastocord` holds the `watched_users` and `reports` collections.
 
 # Backups
-The data is in the `config` database. That name is reserved by MongoDB, so `mongodump` leaves the database out
-unless you name it. Back up and check with:
-
 ```
-docker compose exec -T mongo mongodump --db config --archive --gzip > mongo-config.archive.gz
-docker compose exec -T mongo mongorestore --nsInclude 'config.*' --nsExclude 'config.system.*' --archive --gzip < mongo-config.archive.gz
+docker compose exec -T mongo mongodump --db mastocord --archive --gzip > mastocord.archive.gz
 ```
 
-(The second command restores over the live data, so use `--nsFrom` and `--nsTo` to restore into a scratch database to check a backup.)
+To check a backup, restore it into a scratch database instead of over the live one, compare, and drop the scratch database:
+
+```
+docker compose exec -T mongo mongorestore --nsFrom 'mastocord.$collection$' --nsTo 'scratch.$collection$' --archive --gzip < mastocord.archive.gz
+```
 
 # Health
 Each container touches a file while it is working, and Docker's health check fails if it goes quiet for two
