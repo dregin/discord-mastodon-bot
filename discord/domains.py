@@ -60,7 +60,8 @@ def describe_block(block):
 
 
 def format_info(domain, block, accounts=None):
-    """What Mastodon knows about a domain. `accounts` is how many of its accounts the instance has seen, if known."""
+    """What Mastodon knows about a domain. `accounts` is how many of its accounts the instance has seen, as text,
+    if known."""
     lines = [f"**{domain}**"]
     if block:
         lines.append(f"Blocked: {describe_block(block)}. Since {_date(block.get('created_at'))}.")
@@ -71,23 +72,47 @@ def format_info(domain, block, accounts=None):
     else:
         lines.append("Not blocked. (Blocks on a parent domain also cover its subdomains.)")
     if accounts is not None:
-        lines.append(f"Known accounts from this domain: {accounts:,}")
+        lines.append(f"Known accounts from this domain: {accounts}")
     return '\n'.join(lines)
 
 
 # ---- The calls to Mastodon. `m` is a Mastodon.py client, passed in so these can be tested with a stand-in.
 
+MAX_PAGES = 30  # Mastodon sends about 100 at a time, so this is plenty and stops a runaway loop
+
+
+def fetch_all(fetch_page, max_pages=MAX_PAGES):
+    """Every item from a Mastodon list that comes in pages, newest first, and whether it got to the end.
+    Mastodon.py's own fetch_remaining fails on some of these lists, so this asks for each page with max_id."""
+    items, seen, max_id = [], set(), None
+    for _ in range(max_pages):
+        page = list(fetch_page(max_id) or [])
+        new = [item for item in page if item['id'] not in seen]
+        if not new:
+            return items, True
+        items.extend(new)
+        seen.update(item['id'] for item in new)
+        max_id = page[-1]['id']
+    return items, False
+
+
 def all_domain_blocks(m):
-    return list(m.fetch_remaining(m.admin_domain_blocks(limit=200)) or [])
+    blocks, complete = fetch_all(lambda max_id: m.admin_domain_blocks(limit=200, max_id=max_id))
+    if not complete:
+        raise RuntimeError("The block list is too long to read in full")  # better than saying a block doesn't exist
+    return blocks
 
 
 def count_domain_accounts(m, domain):
-    """How many remote accounts from this domain the instance knows, or None. It needs a scope the token may lack."""
+    """How many remote accounts from this domain the instance knows, as text, or None. It needs a scope the token
+    may lack."""
     try:
-        return len(m.fetch_remaining(m.admin_accounts_v2(origin='remote', by_domain=domain, limit=200)) or [])
+        accounts, complete = fetch_all(lambda max_id: m.admin_accounts_v2(origin='remote', by_domain=domain,
+                                                                           limit=200, max_id=max_id))
     except Exception as e:
         logging.info(f"Could not count accounts from {domain}: {e}")
         return None
+    return f"{len(accounts):,}" if complete else f"{len(accounts):,} or more"
 
 
 def domain_info(m, domain):

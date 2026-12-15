@@ -1,8 +1,8 @@
 import unittest
 from datetime import UTC, datetime
 
-from domains import (block_domain, covers_own_instance, describe_block, domain_info, find_block, format_info,
-                     normalize_domain, unblock_domain)
+from domains import (block_domain, count_domain_accounts, covers_own_instance, describe_block, domain_info,
+                     find_block, format_info, normalize_domain, unblock_domain)
 
 
 class NormalizeDomainTest(unittest.TestCase):
@@ -52,7 +52,7 @@ class FormatTest(unittest.TestCase):
                          "suspend (no federation, its accounts' data is removed), media rejected")
 
     def test_info_for_a_blocked_domain(self):
-        text = format_info('bad.example', BLOCK, 1234)
+        text = format_info('bad.example', BLOCK, '1,234')
         self.assertIn("Blocked: suspend", text)
         self.assertIn("Since 2026-03-04", text)
         self.assertIn("Moderator comment: spam farm", text)
@@ -67,19 +67,25 @@ class FormatTest(unittest.TestCase):
 
 class FakeMastodon:
     """Remembers what it was asked to do, in place of a real Mastodon.py client."""
+    PAGE = 100  # what the real server sends at a time, however many are asked for
+
     def __init__(self, blocks=(), accounts=None):
         self.blocks, self.accounts, self.created, self.deleted = list(blocks), accounts, [], []
 
-    def admin_domain_blocks(self, limit=None):
-        return list(self.blocks)
+    @staticmethod
+    def page(items, max_id):
+        items = sorted(items, key=lambda item: int(item['id']), reverse=True)
+        if max_id is not None:
+            items = [item for item in items if int(item['id']) < int(max_id)]
+        return items[:FakeMastodon.PAGE]
 
-    def admin_accounts_v2(self, **kwargs):
+    def admin_domain_blocks(self, limit=None, max_id=None):
+        return self.page(self.blocks, max_id)
+
+    def admin_accounts_v2(self, max_id=None, **kwargs):
         if self.accounts is None:
             raise PermissionError("This action is outside the authorized scopes")
-        return [{}] * self.accounts
-
-    def fetch_remaining(self, page):
-        return page
+        return self.page([{'id': str(n)} for n in range(1, self.accounts + 1)], max_id)
 
     def admin_create_domain_block(self, domain, **kwargs):
         self.created.append((domain, kwargs))
@@ -115,6 +121,17 @@ class CommandsTest(unittest.TestCase):
     def test_info_counts_accounts_when_it_may(self):
         text = domain_info(FakeMastodon([BLOCK], accounts=3), 'bad.example')
         self.assertIn("Known accounts from this domain: 3", text)
+
+    def test_every_page_of_blocks_is_read(self):
+        many = [{**BLOCK, 'id': str(n), 'domain': f'd{n}.example'} for n in range(1, 251)]
+        m = FakeMastodon(many)
+        self.assertIn("is not on the block list", unblock_domain(m, 'fine.example'))
+        self.assertIn("Removed d1.example", unblock_domain(m, 'd1.example'))  # on the third page
+        self.assertEqual(m.deleted, ['1'])
+
+    def test_a_huge_account_count_is_capped_and_says_so(self):
+        self.assertEqual(count_domain_accounts(FakeMastodon(accounts=3500), 'x.example'), "3,000 or more")
+        self.assertEqual(count_domain_accounts(FakeMastodon(accounts=250), 'x.example'), "250")
 
     def test_info_still_works_without_the_accounts_scope(self):
         text = domain_info(FakeMastodon([BLOCK], accounts=None), 'bad.example')
