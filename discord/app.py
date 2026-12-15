@@ -167,7 +167,7 @@ async def run_domain_command(ctx, action, *args):
 
 @bot.group(invoke_without_command=True, usage="<domain>", brief="Look up, block or unblock a domain",
            help="`domain <domain>` shows what Mastodon has on a domain: whether it is blocked, how, since when and "
-                "why. Use `domain block` and `domain remove` to change the block list. "
+                "why. Use `domain block` and `domain unblock` to change the block list. "
                 "Moderators and admins only.")
 @commands.check(is_snooper_manager)
 async def domain(ctx, name=None):
@@ -175,7 +175,7 @@ async def domain(ctx, name=None):
         await ctx.send(f"`{ctx.prefix}domain <domain>` shows what Mastodon knows about it, "
                        f"`{ctx.prefix}domain block <domain> [{'|'.join(SEVERITIES)}]` blocks it "
                        f"({DEFAULT_SEVERITY} unless you say otherwise), "
-                       f"`{ctx.prefix}domain remove <domain>` unblocks it.")
+                       f"`{ctx.prefix}domain unblock <domain>` unblocks it.")
         return
     name = normalize_domain(name)
     if name is None:
@@ -206,11 +206,11 @@ async def domain_block(ctx, name, severity=DEFAULT_SEVERITY):
     logging.warning(f"{ctx.author} ({ctx.author.id}) is blocking {domain_name} ({severity})")
     await run_domain_command(ctx, block_domain, domain_name, severity, str(ctx.author))
 
-@domain.command(name='remove', brief="Unblock a domain",
-                help="Takes a domain off the block list, e.g. `domain remove example.com`. Anything a suspend "
+@domain.command(name='unblock', brief="Unblock a domain",
+                help="Takes a domain off the block list, e.g. `domain unblock example.com`. Anything a suspend "
                      "already removed doesn't come back. Moderators and admins only.")
 @commands.check(is_snooper_manager)
-async def domain_remove(ctx, name):
+async def domain_unblock(ctx, name):
     domain_name = normalize_domain(name)
     if domain_name is None:
         await ctx.send("That doesn't look like a domain name, give it as `example.com`.")

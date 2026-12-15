@@ -38,7 +38,7 @@ Moderators and admins (the same people who can manage the snooper) can manage th
 - `!domain example.com` shows what Mastodon has on the domain: whether it is blocked, how, when and why.
 - `!domain block example.com` blocks it with severity `suspend`. Add `silence` or `noop` to choose another, for
   example `!domain block example.com silence`. A domain that is already blocked is left alone.
-- `!domain remove example.com` takes it off the list.
+- `!domain unblock example.com` takes it off the list.
 
 Blocking a domain also covers its subdomains, and the bot refuses to block the instance's own domain. Each block records
 who made it from Discord in the private comment, and is written to the bot's log. Suspending is hard to undo: removing the

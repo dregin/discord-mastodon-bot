@@ -107,13 +107,13 @@ class CommandsTest(unittest.TestCase):
         self.assertIn("already blocked", block_domain(m, 'bad.example', 'silence', 'dregin'))
         self.assertEqual(m.created, [])
 
-    def test_remove_deletes_the_matching_block_only(self):
+    def test_unblock_deletes_the_matching_block_only(self):
         m = FakeMastodon([{**BLOCK, 'id': '8', 'domain': 'other.example'}, BLOCK])
         message = unblock_domain(m, 'bad.example')
         self.assertEqual(m.deleted, ['7'])
         self.assertIn("Removed bad.example", message)
 
-    def test_remove_of_an_unblocked_domain(self):
+    def test_unblock_of_an_unblocked_domain(self):
         m = FakeMastodon([BLOCK])
         self.assertIn("is not on the block list", unblock_domain(m, 'fine.example'))
         self.assertEqual(m.deleted, [])

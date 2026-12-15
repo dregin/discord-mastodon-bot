@@ -122,7 +122,7 @@ def domain_info(m, domain):
 def block_domain(m, domain, severity, moderator):
     existing = find_block(all_domain_blocks(m), domain)
     if existing:
-        return f"{domain} is already blocked: {describe_block(existing)}. Use `remove` first to change it."
+        return f"{domain} is already blocked: {describe_block(existing)}. Use `unblock` first to change it."
     m.admin_create_domain_block(domain, severity=severity, private_comment=f"Blocked from Discord by {moderator}")
     return f"Blocked {domain}: {severity} ({SEVERITY_MEANING[severity]})."
 
