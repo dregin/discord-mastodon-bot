@@ -52,7 +52,9 @@ async def alert(event, what):
 
 # pymongo, pika and urllib block, so every call to them from a command or task goes through asyncio.to_thread
 
-@bot.group(invoke_without_command=True)
+@bot.group(invoke_without_command=True, brief="Manage the users whose public posts are forwarded here",
+           help="Forwards the public posts of watched local Mastodon users to the snooper channel. "
+                "Anyone can use `list`. Adding and removing users is for moderators and admins.")
 async def snooper(ctx):
     return
 
@@ -79,7 +81,9 @@ async def on_command_error(ctx, error):
     else:
         logging.error(f"Error in command {ctx.command}", exc_info=error)
 
-@snooper.command()
+@snooper.command(brief="Start forwarding a local user's public posts",
+                 help="Starts forwarding the public posts of a local Mastodon user. The account has to exist on this "
+                      "instance. Use the plain username, e.g. `snooper add dregotest`. Moderators and admins only.")
 @commands.check(is_snooper_manager)
 async def add(ctx, username):
     # Only local accounts show up on the timeline the snooper watches, and the instance knows how they are spelled
@@ -102,7 +106,9 @@ async def add(ctx, username):
         return
     await ctx.send(f"user: {account} added to watch list.")
 
-@snooper.command()
+@snooper.command(brief="Stop forwarding a user's posts",
+                 help="Stops forwarding a user's posts, e.g. `snooper remove dregotest`. "
+                      "Moderators and admins only.")
 @commands.check(is_snooper_manager)
 async def remove(ctx, username):
     # Usernames aren't case sensitive on mastodon, so don't make the person get the case right
@@ -122,7 +128,8 @@ async def remove(ctx, username):
 def find_tracked_usernames():
     return [user['username'] for user in watched_users.find()]
 
-@snooper.command(name='list')
+@snooper.command(name='list', brief="Show who is being watched",
+                 help="Lists the users whose posts are being forwarded. Anyone can use it.")
 async def list_users(ctx):
     try:
         usernames = await asyncio.to_thread(find_tracked_usernames)
@@ -158,7 +165,10 @@ async def run_domain_command(ctx, action, *args):
         return
     await ctx.send(message)
 
-@bot.group(invoke_without_command=True)
+@bot.group(invoke_without_command=True, usage="<domain>", brief="Look up, block or unblock a domain",
+           help="`domain <domain>` shows what Mastodon has on a domain: whether it is blocked, how, since when and "
+                "why. Use `domain block` and `domain remove` to change the block list. "
+                "Moderators and admins only.")
 @commands.check(is_snooper_manager)
 async def domain(ctx, name=None):
     if name is None:
@@ -173,7 +183,13 @@ async def domain(ctx, name=None):
         return
     await run_domain_command(ctx, domain_info, name)
 
-@domain.command(name='block')
+@domain.command(name='block', usage="<domain> [silence|suspend|noop]", brief="Block a domain",
+                help="Adds a domain to the block list, e.g. `domain block example.com`. Subdomains are covered too. "
+                     "The default severity is suspend, which stops all federation and removes the domain's accounts' "
+                     "data, so it can't be fully undone. silence hides its posts from public timelines and search "
+                     "but leaves follows working. noop records the domain without restricting anything. A domain "
+                     "that is already blocked is left alone, and the instance's own domain is refused. "
+                     "Moderators and admins only.")
 @commands.check(is_snooper_manager)
 async def domain_block(ctx, name, severity=DEFAULT_SEVERITY):
     domain_name = normalize_domain(name)
@@ -190,7 +206,9 @@ async def domain_block(ctx, name, severity=DEFAULT_SEVERITY):
     logging.warning(f"{ctx.author} ({ctx.author.id}) is blocking {domain_name} ({severity})")
     await run_domain_command(ctx, block_domain, domain_name, severity, str(ctx.author))
 
-@domain.command(name='remove')
+@domain.command(name='remove', brief="Unblock a domain",
+                help="Takes a domain off the block list, e.g. `domain remove example.com`. Anything a suspend "
+                     "already removed doesn't come back. Moderators and admins only.")
 @commands.check(is_snooper_manager)
 async def domain_remove(ctx, name):
     domain_name = normalize_domain(name)
