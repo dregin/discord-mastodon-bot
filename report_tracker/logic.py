@@ -1,6 +1,13 @@
 """Pure report-tracking logic: no Discord, Mongo or Mastodon calls, so it can be unit tested."""
+import re
 
 COMMENT_LIMIT = 1500
+_REPORT_LINK = re.compile(r'/admin/reports/(\d+)')
+
+
+def report_ids_in(text):
+    # Ids of the reports linked from a discord message, as posted by this and older versions of the bot
+    return [int(report_id) for report_id in _REPORT_LINK.findall(text or '')]
 
 
 def report_link(base_url, report_id):

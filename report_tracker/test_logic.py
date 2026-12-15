@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 
-from logic import COMMENT_LIMIT, describe_changes, render_message, report_link, snapshot
+from logic import COMMENT_LIMIT, describe_changes, render_message, report_ids_in, report_link, snapshot
 
 LINK = "https://example.social/admin/reports/7"
 
@@ -31,6 +31,23 @@ class ReportLinkTest(unittest.TestCase):
 
     def test_strips_trailing_slash(self):
         self.assertEqual(report_link("https://example.social/", 7), LINK)
+
+
+class ReportIdsInTest(unittest.TestCase):
+    def test_finds_linked_report(self):
+        self.assertEqual(report_ids_in(f"Link: {LINK}"), [7])
+
+    def test_finds_several(self):
+        text = "see https://a.social/admin/reports/12 and https://a.social/admin/reports/345"
+        self.assertEqual(report_ids_in(text), [12, 345])
+
+    def test_no_link_or_empty(self):
+        self.assertEqual(report_ids_in("just a chat message"), [])
+        self.assertEqual(report_ids_in(""), [])
+        self.assertEqual(report_ids_in(None), [])
+
+    def test_other_admin_pages_are_ignored(self):
+        self.assertEqual(report_ids_in("https://a.social/admin/accounts/99"), [])
 
 
 class SnapshotTest(unittest.TestCase):
