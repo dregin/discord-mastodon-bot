@@ -6,7 +6,8 @@ from mastodon import Mastodon, MastodonNotFoundError
 import discord
 from discord.ext import commands, tasks
 
-from common.config import mongo_collection, setup_logging
+from common import health
+from common.config import open_collections, setup_logging
 from logic import describe_changes, render_message, report_ids_in, report_link, snapshot
 
 setup_logging()
@@ -17,7 +18,7 @@ mastodon_report_tracker_token = os.environ['MASTODON_REPORT_TRACKER_TOKEN']
 m = Mastodon(access_token = mastodon_report_tracker_token, api_base_url = mastodon_base_url)
 
 # mongo setup
-mongo_trans = mongo_collection()
+_, reports_collection = open_collections()
 
 # discord setup
 discord_token = os.environ['DISCORD_TOKEN']
@@ -86,7 +87,7 @@ async def new_report(channel, report, existing_message=None):
         state.update({'assigned': None, 'action_taken': False, 'action_taken_by': None})
     else:
         message = await channel.send(render(report_id, reporter, reportee, report['comment'], state))
-    await asyncio.to_thread(mongo_trans.insert_one, {
+    await asyncio.to_thread(reports_collection.insert_one, {
         'report_id': report_id,
         'reporter': reporter,
         'reportee': reportee,
@@ -107,7 +108,7 @@ async def refresh_message(channel, tracked_report, state):
     except (discord.NotFound, discord.Forbidden):
         # Deleted, in another channel, or posted by an older version of the bot
         logging.info(f"Can't refresh message for report {report_id}")
-    await asyncio.to_thread(mongo_trans.update_one, {'report_id': report_id}, {'$set': {'message_version': MESSAGE_VERSION}})
+    await asyncio.to_thread(reports_collection.update_one, {'report_id': report_id}, {'$set': {'message_version': MESSAGE_VERSION}})
 
 async def report_updated(channel, tracked_report, report):
     report_id = tracked_report['report_id']
@@ -121,7 +122,7 @@ async def report_updated(channel, tracked_report, report):
         except discord.NotFound:
             # The message was deleted, so there's nothing to update. Record the state so we don't retry forever.
             logging.warning(f"Discord message for report {report_id} no longer exists")
-            await asyncio.to_thread(mongo_trans.update_one, {'report_id': report_id},
+            await asyncio.to_thread(reports_collection.update_one, {'report_id': report_id},
                                     {'$set': {'state': new_state, 'action_taken': new_state['action_taken']}})
             return
         # Keep the status at the top of the original message up to date
@@ -139,18 +140,18 @@ async def report_updated(channel, tracked_report, report):
                     name=f"Report {report_id}: {tracked_report['reporter']} vs {tracked_report['reportee']}"[:100])
             for change in changes:
                 await thread.send(change)
-    await asyncio.to_thread(mongo_trans.update_one, {'report_id': report_id},
+    await asyncio.to_thread(reports_collection.update_one, {'report_id': report_id},
                             {'$set': {'state': new_state, 'action_taken': new_state['action_taken'],
                                       'message_version': MESSAGE_VERSION}})
 
 # pymongo blocks, so these run in a thread
 def find_open_tracked(fetched_ids):
     # Resolved reports drop out of the list from mastodon, so these are the open ones we have to look up one by one
-    return list(mongo_trans.find({'action_taken': False, 'missing': {'$ne': True},
+    return list(reports_collection.find({'action_taken': False, 'missing': {'$ne': True},
                                   'report_id': {'$type': 'number', '$nin': fetched_ids}}))
 
 def find_tracked(report_ids):
-    return {t['report_id']: t for t in mongo_trans.find({'report_id': {'$in': report_ids}})}
+    return {t['report_id']: t for t in reports_collection.find({'report_id': {'$in': report_ids}})}
 
 @tasks.loop(seconds=10)
 async def mastodon_report_updates_loop(channel):
@@ -167,10 +168,11 @@ async def mastodon_report_updates_loop(channel):
             except MastodonNotFoundError:
                 # The report no longer exists on the instance, stop tracking it
                 logging.warning(f"Report {tracked['report_id']} not found on mastodon, no longer tracking")
-                await asyncio.to_thread(mongo_trans.update_one, {'report_id': tracked['report_id']}, {'$set': {'missing': True}})
+                await asyncio.to_thread(reports_collection.update_one, {'report_id': tracked['report_id']}, {'$set': {'missing': True}})
         tracked_reports = await asyncio.to_thread(find_tracked, list(reports))
         untracked = {r for r, report in reports.items() if r not in tracked_reports and not report['action_taken']}
         existing_messages = await history_index.find(channel, untracked) if untracked else {}
+        health.touch()
     except Exception:
         # An unhandled exception would stop the loop for good
         logging.exception("Failed to fetch mastodon reports")

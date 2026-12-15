@@ -6,7 +6,11 @@ import os
 
 from discord.ext import commands, tasks
 
-from common.config import PURPOSE_USER_TRACKING, SNOOPER_QUEUE, mongo_collection, setup_logging
+from pymongo.collation import Collation
+
+from common import health
+from common.config import SNOOPER_QUEUE, open_collections, setup_logging
+from common.instance import lookup_local_account
 from common.rabbit import RabbitQueue
 
 # Load the ENV vars from .env
@@ -14,15 +18,16 @@ discord_token = os.environ['DISCORD_TOKEN']
 setup_logging()
 
 snooper_channel_name = os.environ['DISCORD_SNOOPER_CHANNEL_NAME']
+mastodon_base_url = os.environ['MASTODON_BASE_URL']
 
 intents = discord.Intents.default()
 intents.message_content = True
 bot = commands.Bot(command_prefix='!', intents=intents)
 
-mongo_trans = mongo_collection()
+watched_users, _ = open_collections()
 queue = RabbitQueue(SNOOPER_QUEUE)
 
-# pymongo and pika block, so every call to them from a command or task goes through asyncio.to_thread
+# pymongo, pika and urllib block, so every call to them from a command or task goes through asyncio.to_thread
 
 @bot.group(invoke_without_command=True)
 async def snooper(ctx):
@@ -53,23 +58,32 @@ async def on_command_error(ctx, error):
 @snooper.command()
 @commands.check(is_snooper_manager)
 async def add(ctx, username):
-    # TODO: Validate username is actually active on the mastodon instance
-    doc = {'purpose': PURPOSE_USER_TRACKING, 'username': username}
+    # Only local accounts show up on the timeline the snooper watches, and the instance knows how they are spelled
     try:
-        await asyncio.to_thread(mongo_trans.update_one, doc, {'$set': doc}, upsert=True)
+        account = await asyncio.to_thread(lookup_local_account, mastodon_base_url, username)
     except Exception:
-        logging.exception(f"Failed to add {username}")
-        await ctx.send(f"Could not add {username}, check the logs.")
+        logging.exception(f"Failed to look up {username} on mastodon")
+        await ctx.send(f"Could not check {username} on Mastodon right now, try again later.")
         return
-    await ctx.send(f"user: {username} added to watch list.")
+    if account is None:
+        await ctx.send(f"There is no local account called {username} on {mastodon_base_url}. "
+                       "Use the plain username, remote accounts can't be watched.")
+        return
+    try:
+        await asyncio.to_thread(watched_users.update_one, {'username': account}, {'$set': {'username': account}}, upsert=True)
+    except Exception:
+        logging.exception(f"Failed to add {account}")
+        await ctx.send(f"Could not add {account}, check the logs.")
+        return
+    await ctx.send(f"user: {account} added to watch list.")
 
 @snooper.command()
 @commands.check(is_snooper_manager)
 async def remove(ctx, username):
-    # Only remove watch list entries, the collection holds other kinds of document too
-    rem_filter = {'purpose': PURPOSE_USER_TRACKING, 'username': username}
+    # Usernames aren't case sensitive on mastodon, so don't make the person get the case right
+    ignore_case = Collation(locale='en', strength=2)
     try:
-        result = await asyncio.to_thread(mongo_trans.delete_one, rem_filter)
+        result = await asyncio.to_thread(watched_users.delete_one, {'username': username.lstrip('@')}, collation=ignore_case)
     except Exception:
         logging.exception(f"Failed to remove {username}")
         await ctx.send(f"Could not remove {username}, check the logs.")
@@ -80,7 +94,7 @@ async def remove(ctx, username):
         await ctx.send(f'{username} is not on the watch list.')
 
 def find_tracked_usernames():
-    return [user['username'] for user in mongo_trans.find({'purpose': PURPOSE_USER_TRACKING})]
+    return [user['username'] for user in watched_users.find()]
 
 @snooper.command(name='list')
 async def list_users(ctx):
@@ -108,6 +122,7 @@ async def mastodon_snooper_loop():
     global not_ready_ticks
     if bot.is_ready():
         not_ready_ticks = 0
+        health.touch()
     else:
         not_ready_ticks += 1
         if not_ready_ticks >= MAX_NOT_READY_TICKS:

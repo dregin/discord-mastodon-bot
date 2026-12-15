@@ -5,8 +5,10 @@ import time
 
 from mastodon import Mastodon, MastodonNetworkError, StreamListener
 
-from common.config import PURPOSE_USER_TRACKING, SNOOPER_QUEUE, mongo_collection, setup_logging
+from common import health
+from common.config import SNOOPER_QUEUE, open_collections, setup_logging
 from common.rabbit import RabbitQueue
+from watchlist import WatchList
 
 # Load the ENV vars from .env
 mastodon_base_url = os.environ['MASTODON_BASE_URL'] # https://mastodon.ie
@@ -18,39 +20,26 @@ WATCH_LIST_TTL = 10
 
 m = Mastodon(access_token = mastodon_access_token, api_base_url = mastodon_base_url)
 
-mongo_trans = mongo_collection()
+watched_users, _ = open_collections()
 
 def load_tracked_users():
-    return {user['username'] for user in mongo_trans.find({'purpose': PURPOSE_USER_TRACKING})}
+    return {user['username'] for user in watched_users.find()}
 
-class WatchList:
-    # Every post on the local timeline is checked against the watch list, so don't query mongo each time
-    def __init__(self, ttl):
-        self.ttl = ttl
-        self.users = set()
-        self.loaded_at = None
-
-    def get(self):
-        now = time.monotonic()
-        if self.loaded_at is None or now - self.loaded_at >= self.ttl:
-            try:
-                self.users = load_tracked_users()
-                self.loaded_at = now
-            except Exception as e:
-                # Keep using the last known list, and retry on the next post
-                logging.error(f"Could not refresh watch list: {e}")
-        return self.users
-
-watch_list = WatchList(WATCH_LIST_TTL)
+watch_list = WatchList(load_tracked_users, WATCH_LIST_TTL)
 publisher = RabbitQueue(SNOOPER_QUEUE)
 
 for user in sorted(watch_list.get()):
     logging.info(f"following: {user}")
 
 class Listener(StreamListener):
+    def handle_heartbeat(self):
+        # The server sends these regularly while the stream is open
+        health.touch()
+
     # A mastodon status has appeared.
     def on_update(self, status):
         logging.debug(status)
+        health.touch()
 
         user = status['account']['username']
         if user not in watch_list.get():
@@ -71,6 +60,7 @@ class Listener(StreamListener):
 
 # The streaming connection gets closed by the server every few minutes, so reconnect when it does
 while True:
+    health.touch()
     try:
         m.stream_public(Listener(), local=True)
     except MastodonNetworkError as e:
