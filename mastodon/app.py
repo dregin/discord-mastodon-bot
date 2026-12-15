@@ -24,24 +24,19 @@ mongo_client = MongoClient(mongo_uri)
 mongo_db = mongo_client.config
 mongo_trans = mongo_db.transactions
 
-# Get a list of the mastodon users we're tracking
+# Log the mastodon users we're tracking
 try:
-    tracked_masto_users = mongo_trans.find({'purpose': 'user_tracking'})
+    for user in mongo_trans.find({'purpose': 'user_tracking'}):
+        logging.info(f"following: {user}")
 except Exception as e:
     logging.error(e)
-
-for user in tracked_masto_users:
-    logging.info(f"following: {user}")
 
 class Listener(StreamListener):
     # A mastodon status has appeared.
     def on_update(self, status):
-#        message = f"{status['account']['username']}: {status['content']}: {status['url']}"
         logging.debug(status)
 
-        # TODO: Add persistent store.
-        # TODO: Check for user in list of users in persistent store.
-		# Get a list of the mastodon users we're tracking
+        # Get a list of the mastodon users we're tracking
         try:
             tracked_masto_users = mongo_trans.find({'purpose': 'user_tracking'})
             tracked_masto_users = [user['username'] for user in tracked_masto_users]
@@ -50,8 +45,6 @@ class Listener(StreamListener):
             logging.error(e)
 
         user = status['account']['username']
-#        message = status['content']
-#        message_url = status['url']
 
         if user not in tracked_masto_users:
             return

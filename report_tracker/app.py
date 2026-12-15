@@ -8,6 +8,8 @@ from pymongo import MongoClient
 import discord
 from discord.ext import commands, tasks
 
+from logic import describe_changes, render_message, report_link, snapshot
+
 LOG_LEVEL = os.environ.get('LOG_LEVEL', 'INFO').upper()
 logging.basicConfig(level=LOG_LEVEL)
 
@@ -31,7 +33,7 @@ bot = commands.Bot(command_prefix='!', intents=intents)
 
 @bot.event
 async def on_ready():
-    print(f"Mastodon Report Tracker as {bot.user}")
+    logging.info(f"Mastodon Report Tracker logged in as {bot.user}")
     if mastodon_report_updates_loop.is_running():
         # on_ready fires again after a reconnect
         return
@@ -40,47 +42,6 @@ async def on_ready():
         logging.error(f"Could not find channel {moderation_channel_name}")
         return
     mastodon_report_updates_loop.start(channel)
-
-def snapshot(report):
-    # The parts of a report that moderators can change. The API only exposes current state, not history.
-    assigned = report.get('assigned_account')
-    resolver = report.get('action_taken_by_account')
-    return {
-        'assigned': assigned['username'] if assigned else None,
-        'action_taken': report['action_taken'],
-        'action_taken_by': resolver['username'] if resolver else None,
-        'category': report['category'],
-        'rules': sorted(rule['text'] for rule in report.get('rules', [])),
-        'updated_at': report['updated_at'].isoformat(),
-    }
-
-def describe_changes(old, new, link):
-    changes = []
-    if old['assigned'] != new['assigned']:
-        if new['assigned']:
-            changes.append(f"Assigned to *{new['assigned']}*.")
-        else:
-            changes.append(f"Unassigned from *{old['assigned']}*.")
-    if old['action_taken'] != new['action_taken']:
-        if new['action_taken']:
-            by = f" by *{new['action_taken_by']}*" if new['action_taken_by'] else ""
-            changes.append(f"Resolved{by}.")
-        else:
-            changes.append("Reopened.")
-    elif new['action_taken'] and old['action_taken_by'] != new['action_taken_by']:
-        changes.append(f"Resolved by *{new['action_taken_by']}* (was *{old['action_taken_by']}*).")
-    if old['category'] != new['category']:
-        changes.append(f"Category changed from *{old['category']}* to *{new['category']}*.")
-    added = [r for r in new['rules'] if r not in old['rules']]
-    removed = [r for r in old['rules'] if r not in new['rules']]
-    if added:
-        changes.append("Rules added: " + "; ".join(added))
-    if removed:
-        changes.append("Rules removed: " + "; ".join(removed))
-    if not changes and old.get('updated_at') and old['updated_at'] != new['updated_at']:
-        # Mastodon touches the report when a moderator adds a note, but the API doesn't expose notes
-        changes.append(f"Report updated, for example a moderator note was added. See the report for details: {link}")
-    return changes
 
 async def find_existing_messages(channel, report_ids):
     # Reports posted by an older version of the bot were never stored in mongo,
@@ -96,22 +57,11 @@ async def find_existing_messages(channel, report_ids):
 # Bump when render_message changes so existing messages get rewritten
 MESSAGE_VERSION = 3
 
-def report_link(report_id):
-    return f"{mastodon_base_url.rstrip('/')}/admin/reports/{report_id}"
+def link_for(report_id):
+    return report_link(mastodon_base_url, report_id)
 
-def render_message(report_id, reporter, reportee, comment, state):
-    # The first line shows the current status of the report so readers don't have to open the thread
-    if state['action_taken']:
-        by = f" by *{state['action_taken_by']}*" if state['action_taken_by'] else ""
-        status = f"✅ **Resolved**{by}"
-    elif state['assigned']:
-        status = f"🙋 **Open**, assigned to *{state['assigned']}*"
-    else:
-        status = "🔴 **Open**"
-    return (f"{status}\n"
-            f"Report #{report_id} ({state['category']}) received from *{reporter}* against *{reportee}*.\n"
-            f"Comment: {comment[:1500] if comment else '(none)'}\n"
-            f"Link: {report_link(report_id)}")
+def render(report_id, reporter, reportee, comment, state):
+    return render_message(report_id, reporter, reportee, comment, state, link_for(report_id))
 
 async def new_report(channel, report, existing_message=None):
     report_id = int(report['id'])
@@ -123,7 +73,7 @@ async def new_report(channel, report, existing_message=None):
         message = existing_message
         state.update({'assigned': None, 'action_taken': False, 'action_taken_by': None})
     else:
-        message = await channel.send(render_message(report_id, reporter, reportee, report['comment'], state))
+        message = await channel.send(render(report_id, reporter, reportee, report['comment'], state))
     mongo_trans.insert_one({
         'report_id': report_id,
         'reporter': reporter,
@@ -140,7 +90,7 @@ async def refresh_message(channel, tracked_report, state):
     report_id = tracked_report['report_id']
     try:
         message = await channel.fetch_message(tracked_report['discord_message_id'])
-        await message.edit(content=render_message(report_id, tracked_report['reporter'], tracked_report['reportee'],
+        await message.edit(content=render(report_id, tracked_report['reporter'], tracked_report['reportee'],
                                                   tracked_report['report_comment'], state))
     except (discord.NotFound, discord.Forbidden):
         # Deleted, in another channel, or posted by an older version of the bot
@@ -152,7 +102,7 @@ async def report_updated(channel, tracked_report, report):
     new_state = snapshot(report)
     old_state = tracked_report.get('state')
     # Reports stored before state tracking existed just get a baseline
-    changes = describe_changes(old_state, new_state, report_link(report_id)) if old_state else []
+    changes = describe_changes(old_state, new_state, link_for(report_id)) if old_state else []
     if changes or old_state is None or any(old_state.get(k) != new_state[k] for k in ('assigned', 'action_taken', 'action_taken_by')):
         try:
             original_message = await channel.fetch_message(tracked_report['discord_message_id'])
@@ -163,7 +113,7 @@ async def report_updated(channel, tracked_report, report):
             return
         # Keep the status at the top of the original message up to date
         try:
-            await original_message.edit(content=render_message(report_id, tracked_report['reporter'], tracked_report['reportee'],
+            await original_message.edit(content=render(report_id, tracked_report['reporter'], tracked_report['reportee'],
                                                                tracked_report['report_comment'], new_state))
         except discord.Forbidden:
             # Messages posted by an older version of the bot can't be edited

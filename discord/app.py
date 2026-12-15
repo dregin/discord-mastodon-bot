@@ -48,8 +48,8 @@ async def remove(ctx, username):
     except Exception as e:
         logging.error(e)
 
-@snooper.command()
-async def list(ctx):
+@snooper.command(name='list')
+async def list_users(ctx):
     try:
         doc_filter = {'purpose': 'user_tracking'}
         tracked_masto_users = mongo_trans.find(doc_filter)
@@ -61,7 +61,7 @@ async def list(ctx):
 
 @bot.event
 async def on_ready():
-    print(f"We have logged in as {bot.user}")
+    logging.info(f"Snooper logged in as {bot.user}")
     if not mastodon_snooper_loop.is_running():
         mastodon_snooper_loop.start()
 
